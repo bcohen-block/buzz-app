@@ -1,0 +1,134 @@
+import type { ReactNode } from "react";
+import { CaretRightIcon } from "../../shared/design-system/icons";
+import { Button } from "../../shared/design-system/ui/Button";
+import { LoadingRegion } from "../../shared/design-system/ui/LoadingRegion";
+import { OnboardingBack } from "./OnboardingBack";
+
+/**
+ * "I've used Buzz before": every way back to an existing identity, most
+ * likely first, and none that makes a new one. Old Buzz's identity is listed
+ * only once the folder check says it is here (`legacy` is `undefined` until
+ * then, and the list waits, so a row never moves under a click). A backed-up
+ * key comes back through Sign in, whose Welcome back offers the restore.
+ */
+export function FindAccount({
+  legacy,
+  busy,
+  signingIn,
+  error,
+  onLegacy,
+  onSignIn,
+  onImport,
+  onBack,
+}: {
+  /** Old Buzz was used on this computer; `undefined` while still checking. */
+  legacy: boolean | undefined;
+  /** Old Buzz's identity is being saved: nothing else can start. */
+  busy: boolean;
+  /** A Builderlab sign-in is waiting on the browser. */
+  signingIn: boolean;
+  /** Why the last choice here failed. */
+  error?: string | undefined;
+  onLegacy: () => void;
+  /** Absent in a build without a Builderlab sign-in. */
+  onSignIn?: (() => void) | undefined;
+  onImport: () => void;
+  onBack: () => void;
+}) {
+  return (
+    <>
+      <div>
+        <h1
+          id="welcome-title"
+          tabIndex={-1}
+          className="text-heading text-standard"
+        >
+          Let’s find your account
+        </h1>
+        <p className="mt-2 text-body text-subtle">
+          Pick how you used Buzz before. None of these create a new identity.
+        </p>
+      </div>
+      <LoadingRegion
+        pending={legacy === undefined}
+        label="Checking this computer…"
+        statusVisibility="screen-reader"
+      >
+        {legacy !== undefined && (
+          <div className="flex flex-col gap-2">
+            {legacy && (
+              <Choice
+                label="Continue with your Buzz identity"
+                description="Buzz was used on this computer before. Your computer may ask you to allow access."
+                disabled={busy}
+                onClick={onLegacy}
+              />
+            )}
+            {onSignIn && (
+              <Choice
+                label="Sign in with Builderlab"
+                description="Use the email you signed in with before. If your identity was backed up, Buzz brings it back."
+                disabled={busy}
+                onClick={onSignIn}
+              />
+            )}
+            <Choice
+              label="Use my private key"
+              description="Starts with nsec1. You can copy it from Settings → Identity on a device where you’re still signed in."
+              disabled={busy}
+              returnFocus="import"
+              onClick={onImport}
+            />
+          </div>
+        )}
+      </LoadingRegion>
+      {busy && <p role="status">Saving your identity securely…</p>}
+      {signingIn && !busy && (
+        <p role="status" className="text-body-sm text-subtle">
+          Finish signing in in your browser, then come back here.
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="text-body-sm text-danger">
+          {error}
+        </p>
+      )}
+      <div data-onboarding-actions="">
+        <OnboardingBack disabled={busy} onClick={onBack} />
+      </div>
+    </>
+  );
+}
+
+/** One way back in: a full-width row, as Welcome back lists them. */
+function Choice({
+  label,
+  description,
+  disabled,
+  returnFocus,
+  onClick,
+}: {
+  label: string;
+  description: ReactNode;
+  disabled: boolean;
+  returnFocus?: string;
+  onClick: () => void;
+}) {
+  return (
+    <Button
+      shape="control"
+      size="row"
+      disabled={disabled}
+      data-return-focus={returnFocus}
+      onClick={onClick}
+    >
+      <span className="flex w-full items-center gap-3 py-2 text-left">
+        <span className="min-w-0 flex-1 whitespace-normal">
+          <span className="block text-label">{label}</span>
+          <span className="block text-body-sm text-subtle">{description}</span>
+        </span>
+        <CaretRightIcon size={20} aria-hidden="true" />
+      </span>
+    </Button>
+  );
+}

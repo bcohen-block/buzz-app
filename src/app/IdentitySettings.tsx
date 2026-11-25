@@ -309,9 +309,21 @@ export function IdentitySettings({
                           ? "attention"
                           : managed
                             ? "attention"
-                            : "pending"
+                            : // Only a finished check says it isn't backed
+                              // up; one still to run says nothing yet.
+                              status.status === "waiting" ||
+                                status.status === "complete"
+                              ? "missing"
+                              : "pending"
               }
               backupAccount={backupAccount}
+              backupAction={
+                offered &&
+                status?.status === "waiting" &&
+                status.reason === "no_consent"
+                  ? "Back up"
+                  : "Save a copy"
+              }
               onCopy={copyBuzzId}
             >
               {(active, badgeAction) => (
@@ -446,6 +458,7 @@ export function IdentitySettings({
               {signingOut && (
                 <SignOutDialog
                   identity={identity}
+                  viewer={viewer}
                   onClose={() => setSigningOut(false)}
                 />
               )}

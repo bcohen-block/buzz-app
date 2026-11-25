@@ -72,6 +72,7 @@ import {
   type Identity,
   type PendingDeletion,
   type Quota,
+  withReference,
 } from "./api";
 import { writeClipboardText } from "../../../shared/clipboard";
 import { CommunityAddressField, useCommunityAddress } from "./CommunityAddress";
@@ -466,14 +467,28 @@ export function HostedCommunities({
     return () => window.removeEventListener("focus", refreshOnFocus);
   }, []);
   // Repeated inside open dialogs, whose modal backdrop hides the page copy.
-  const failure = error && (
+  const shownError = error ? withReference(error) : undefined;
+  const failure = shownError && (
     <p role="alert" className="error flex items-start gap-2 break-words">
       <WarningCircleIcon
         size={16}
         aria-hidden="true"
         className="mt-0.5 shrink-0"
       />
-      <span className="min-w-0 wrap-anywhere">{error}</span>
+      <span className="min-w-0 wrap-anywhere">
+        {shownError.text}
+        {shownError.reference && (
+          <>
+            {" "}
+            <span className="mt-1 block text-caption text-subtle">
+              Reference code for support:{" "}
+              <span className="select-all text-mono">
+                {shownError.reference}
+              </span>
+            </span>
+          </>
+        )}
+      </span>
     </p>
   );
   const bound = boundKey(identity);

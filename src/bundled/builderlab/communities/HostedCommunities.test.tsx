@@ -425,7 +425,7 @@ it("archives and transfers after confirmation, surfacing friendly errors", async
   });
   fireEvent.click(screen.getByRole("button", { name: "Transfer ownership" }));
   expect(await screen.findByRole("alert")).toHaveTextContent(
-    "That person needs a connected Buzz identity before you can transfer ownership to them. Correlation ID: corr-1",
+    "That person needs a connected Buzz identity before you can transfer ownership to them. Reference code for support: corr-1",
   );
   const reads = calls.filter(([url]) => url === "/api/builderlab/list").length;
   fireEvent.focus(window);
@@ -434,7 +434,9 @@ it("archives and transfers after confirmation, surfacing friendly errors", async
   expect(calls.filter(([url]) => url === "/api/builderlab/list")).toHaveLength(
     reads,
   );
-  expect(screen.getByRole("alert")).toHaveTextContent("Correlation ID: corr-1");
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "Reference code for support: corr-1",
+  );
   fireEvent.click(await communityAction("Transfer ownership"));
   fireEvent.change(screen.getByPlaceholderText("npub1…"), {
     target: { value: recipient },
@@ -725,7 +727,7 @@ it("shows an availability failure and retries the same name", async () => {
   expect(
     await screen.findByRole("alert", {}, { timeout: 2000 }),
   ).toHaveTextContent(
-    "Community provisioning is temporarily unavailable. Correlation ID: corr-2",
+    "Community provisioning is temporarily unavailable. Reference code for support: corr-2",
   );
   expect(screen.queryByText("Checking availability…")).not.toBeInTheDocument();
   expect(
@@ -2312,7 +2314,7 @@ it("terminates pending recovery on a bound aborted 202", async () => {
     screen.getByRole("button", { name: "Check deletion status" }),
   );
   expect(await screen.findByRole("alert")).toHaveTextContent(
-    `Deletion of ${archived.normalized_host} stopped. This community is not being deleted. Correlation ID: corr-aborted`,
+    `Deletion of ${archived.normalized_host} stopped. This community is not being deleted. Reference code for support: corr-aborted`,
   );
   expect(localStorage.getItem(DELETION_PENDING_KEY)).toBeNull();
   expect(
@@ -2335,7 +2337,7 @@ it("keeps an unbound aborted result pending", async () => {
   expect(await screen.findByText("Deletion status is unknown")).toBeVisible();
   expect(localStorage.getItem(DELETION_PENDING_KEY)).not.toBeNull();
   expect(await screen.findByRole("alert")).toHaveTextContent(
-    "Correlation ID: corr-unbound-abort",
+    "Reference code for support: corr-unbound-abort",
   );
 });
 

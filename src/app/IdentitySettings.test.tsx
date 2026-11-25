@@ -696,6 +696,21 @@ it("while backup waits for consent, Back up key opens the backup prompt and save
   expect(screen.queryByRole("button", sync)).toBeNull();
 });
 
+it("a key waiting for its backup says Not backed up on the card, whose one link turns to Back up key", async () => {
+  vi.stubEnv("VITE_BUZZ_BUILDERLAB_URL", "https://builderlab.example");
+  const host = renderBackup(at(1, { status: "waiting", reason: "no_consent" }));
+  await host.settled();
+  const badge = within(screen.getByRole("region", { name: "Your Buzz ID" }));
+  expect(badge.getByText(/Not backed up/)).toBeVisible();
+  expect(badge.queryByText("Backed up")).toBeNull();
+  const user = userEvent.setup();
+  await user.click(badge.getByRole("button", { name: "Back up" }));
+  expect(await screen.findByRole("button", sync)).toBeVisible();
+  // A pass that backs it up retires the status for Backed up.
+  host.push(at(2, { status: "complete" }));
+  await waitFor(() => expect(badge.queryByText(/Not backed up/)).toBeNull());
+});
+
 it("closes the prompt when the consent wait settles without its answer", async () => {
   vi.stubEnv("VITE_BUZZ_BUILDERLAB_URL", "https://builderlab.example");
   const host = renderBackup(at(1, { status: "waiting", reason: "no_consent" }));

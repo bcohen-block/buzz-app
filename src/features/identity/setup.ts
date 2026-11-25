@@ -27,7 +27,8 @@ export type Next = Readonly<{ next: readonly SetupStep[] }>;
  * isn't backed up, the connect choice for a found
  * community that is not Builderlab-hosted, an import,
  * or the returning-user pages (Welcome back, a restore from backup, the
- * start-over page for a lost key).
+ * start-over page for a lost key, or the warning that a signed-in account has
+ * no key yet).
  */
 export type SetupPause =
   | "replace-key"
@@ -35,7 +36,8 @@ export type SetupPause =
   | "key-import"
   | "welcome-back"
   | "key-restore"
-  | "key-lost";
+  | "key-lost"
+  | "no-identity";
 export type SetupSnapshot = Readonly<
   | { status: "idle" }
   | { status: "running"; label: string }
@@ -52,6 +54,8 @@ export type SetupSnapshot = Readonly<
       /** Builderlab refused the link for good, so Try again cannot help. */
       bound: boolean;
       unsupportedBackup?: boolean;
+      /** Builderlab's correlation ID for the refusal, for support to look up. */
+      reference?: string;
     }
   | { status: "done" }
 >;
@@ -138,10 +142,16 @@ function legacyLinkPending(): boolean {
 export function keyForAccount(
   identity: Identity,
   account: FirstRunAccount,
-): SetupStep {
+  /**
+   * Where setup rests instead of making a new key, for a sign-in that may be
+   * a returning user's: the user then chooses. Old Buzz's key still links
+   * without asking.
+   */
+  beforeCreate?: () => Resting,
+): SetupStep & { run: () => Promise<Resting | undefined> } {
   return {
     label: "Preparing your identity…",
-    run: async () => {
+    run: async (): Promise<Resting | undefined> => {
       vacant(identity);
       if (await identity.legacyAvailable().catch(() => false)) {
         // A failure from here may leave old Buzz's key linked, so the note
@@ -160,8 +170,10 @@ export function keyForAccount(
         }
         noteLegacyLink(false);
       }
+      if (beforeCreate) return beforeCreate();
       await identity.create();
       saved(identity);
+      return undefined;
     },
   };
 }
@@ -468,6 +480,11 @@ export function createSetup() {
           ),
           skipsLink: left.some((step) => step.links === true),
           bound: boundElsewhere(error),
+          ...(error instanceof Error &&
+          "correlationId" in error &&
+          typeof error.correlationId === "string"
+            ? { reference: error.correlationId }
+            : {}),
           ...(step.backup &&
           !left.some((step) => step.links) &&
           error instanceof BackupError &&

@@ -36,6 +36,7 @@ export function IdentityBadge({
   photoContext,
   backup,
   backupAccount = "your Builderlab account",
+  backupAction = "Back up",
   onCopy,
   children,
 }: {
@@ -43,7 +44,19 @@ export function IdentityBadge({
   name: string;
   picture?: string | undefined;
   photoContext?: string | undefined;
-  backup?: "pending" | "confirmed" | "attention" | "running" | undefined;
+  /**
+   * `missing`: read, and not backed up; the card's back holds the way to fix
+   * it, which `backupAction` names.
+   */
+  backup?:
+    | "pending"
+    | "confirmed"
+    | "attention"
+    | "running"
+    | "missing"
+    | undefined;
+  /** The link to the card's back for a `missing` backup. */
+  backupAction?: string | undefined;
   /** Where the backup is, e.g. "your Builderlab account". */
   backupAccount?: string | undefined;
   /** Copies the Buzz ID. The Copy button shows a copy that works; a refusal
@@ -197,6 +210,21 @@ export function IdentityBadge({
                             }}
                           >
                             Check backup
+                          </Button>
+                        </span>
+                      ) : backup === "missing" ? (
+                        <span className={`${styles.backupPill} text-label-sm`}>
+                          Not backed up ·
+                          <Button
+                            size="inline"
+                            variant="link"
+                            aria-controls={faceId}
+                            onClick={() => {
+                              action.current?.focus({ preventScroll: true });
+                              setBack(true);
+                            }}
+                          >
+                            {backupAction}
                           </Button>
                         </span>
                       ) : backup === "running" ? (

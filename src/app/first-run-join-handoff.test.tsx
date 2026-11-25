@@ -260,6 +260,10 @@ async function firstRunWithAddress(
   await user.click(
     await screen.findByRole("button", { name: "Sign in with Builderlab" }),
   );
+  // The account has no key linked yet, which this sign-in confirms first.
+  await user.click(
+    await screen.findByRole("button", { name: "Create a new identity anyway" }),
+  );
   const dialog = await screen.findByRole("dialog", {
     name: "Join a community",
   });
