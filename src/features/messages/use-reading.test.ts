@@ -843,10 +843,7 @@ it("one visit spans dwell renewal and reflow handoffs", async () => {
   const visit = h.reading.mock.calls[0]?.[2];
   expect(visit).toBeDefined();
   // Dwell renewal hands off to a new lease in the same visit.
-  expect(h.dwelled()?.view).toHaveBeenLastCalledWith(
-    [],
-    expect.any(Function),
-  );
+  expect(h.dwelled()?.view).toHaveBeenLastCalledWith([], expect.any(Function));
   // Scroll reflow: the old lease goes, and the deferred one starts empty.
   h.element.dispatchEvent(new Event("scroll"));
   expect(h.leases.at(-1)?.view).toHaveBeenLastCalledWith(

@@ -260,6 +260,21 @@ test("message actions reveal, copy, restore focus and reply across responsive la
   await expect
     .poll(async () => (await readJournal(page))?.state.frontiers["alpha"] ?? 0)
     .toBeGreaterThanOrEqual(event.created_at);
+  // Let that read publish before the journey holds the clock: a held clock
+  // would sign it at a time the relay rejects.
+  await expect
+    .poll(
+      async () => {
+        const journal = await readJournal(page);
+        return (
+          !!journal &&
+          !journal.pending &&
+          journal.acceptedRevision >= journal.revision
+        );
+      },
+      { timeout: 15_000 },
+    )
+    .toBe(true);
   const actions = row.getByRole("group", { name: "Message actions" });
   await page.mouse.move(0, 0);
   await expect(actions).toHaveCSS("opacity", "0");
