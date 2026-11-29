@@ -52,6 +52,7 @@ import { ToastProvider } from "../../shared/design-system/ui/Toast";
 import { ConversationPresentation } from "../conversation/ConversationPresentation";
 import { MessageRow } from "./MessageRow";
 import { MessageContextMenus } from "./MessageActionBar";
+import { selectMessage } from "./message-selection";
 import { ReplySummary } from "./ReplySummary";
 import { setClockPreference } from "../../shared/clock-preference";
 import { formatFullTimestamp } from "../../shared/datetime";
@@ -5893,5 +5894,46 @@ it("reads a relayed line's date when Message timestamps hides its clock", () => 
   } finally {
     cleanup();
     setClockPreference({ messageTimestamps: "show" });
+  }
+});
+
+it("keeps focus on a selected message row when its menu closes with Escape", async () => {
+  const { container } = renderDom(
+    <MessageContextMenus>
+      <div>
+        <MessageRow
+          row={{ ...row, authorId: "ab".repeat(32) }}
+          profile={{ name: "author" }}
+          media={() => undefined}
+          onOpenLink={() => true}
+          canOpenLink={() => true}
+          day={false}
+          retry={undefined}
+        />
+      </div>
+    </MessageContextMenus>,
+  );
+  try {
+    const avatar = screen.getByRole("button", { name: "View author profile" });
+    const rowElement = container.querySelector<HTMLElement>(
+      `[data-message-id="${row.id}"]`,
+    );
+    if (!rowElement) throw new Error("expected message row");
+    selectMessage(rowElement);
+    const selected = document.activeElement as HTMLElement;
+    expect(selected).not.toBe(avatar);
+    expect(selected.contains(avatar)).toBe(true);
+
+    fireEvent.keyDown(selected, { key: "F10", shiftKey: true });
+    const menu = await screen.findByRole("menu");
+    await waitFor(() =>
+      expect(menu.contains(document.activeElement)).toBe(true),
+    );
+
+    fireEvent.keyDown(menu, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(selected));
+  } finally {
+    cleanup();
   }
 });
