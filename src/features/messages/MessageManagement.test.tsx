@@ -1811,12 +1811,14 @@ it("offers no read action on an agents-audience message", async () => {
   ).toHaveLength(1);
 });
 
-it("offers no keyboard unread action on an agents-audience message", async () => {
+it("offers no keyboard unread action on an agents-audience or own message", async () => {
   const h = await fixture(false, true);
   cleanup();
   const row = h.owner.session.channels.window("room").rows[0];
   assert.exists(row);
   await h.owner.session.unread.markMessageRead("room", row.id);
+  const viewer = h.owner.session.viewer;
+  assert.exists(viewer);
   const seen: boolean[] = [];
   const Probe = () => {
     const actions = useMessageKeyActions(h.owner.session);
@@ -1824,6 +1826,7 @@ it("offers no keyboard unread action on an agents-audience message", async () =>
     seen.push(
       actions.canMarkUnread(row),
       actions.canMarkUnread({ ...row, audience: "agents" }),
+      actions.canMarkUnread({ ...row, authorId: viewer }),
     );
     return null;
   };
@@ -1832,7 +1835,7 @@ it("offers no keyboard unread action on an agents-audience message", async () =>
       <Probe />
     </MessageManagement>,
   );
-  expect(seen.slice(-2)).toEqual([true, false]);
+  expect(seen.slice(-3)).toEqual([true, false, false]);
 });
 
 async function heldUnreadAction(action: "read" | "unread") {

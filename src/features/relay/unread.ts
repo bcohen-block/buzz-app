@@ -17,7 +17,7 @@ import type {
   ReadMutationResult,
   ReadSyncSnapshot,
 } from "./read-state";
-import { type ReadJournal, UNRESOLVED_ROOT } from "./read-state-storage";
+import type { ReadJournal } from "./read-state-storage";
 import { markMessage } from "./read-state-retention";
 import { LIVE_RESUME_LAG } from "./live";
 import type { Priority, RelayReader } from "./reader";
@@ -167,9 +167,6 @@ export type ReadingHandle = Readonly<{
   view(
     messageIds: readonly string[],
     visible: (messageId: string, measured: boolean) => boolean,
-    /** False for a placeholder while the consumer re-measures: it keeps the
-     * visit's last measurement, which marked-while-shown protection follows. */
-    measured?: boolean,
   ): void;
   /** Only message IDs actually visible to the active consumer; no caller timestamps. */
   observe(messageIds: readonly string[]): Promise<void>;
@@ -494,11 +491,11 @@ export function createUnread({
       visible: (messageId: string, measured: boolean) => boolean;
     }
   >();
-  /** Each visit's last completed measurement. */
-  const shownBy = new Map<object, ReadonlySet<string>>();
-  /** Messages marked unread while shown, and the visits that showed them:
-   * those visits leave the reminder alone until they measure it away or end. */
-  const markedWhileShown = new Map<string, Set<object>>();
+  /** Each open visit's channel. */
+  const visiting = new Map<object, string>();
+  /** Messages marked unread during a visit to their channel, and those
+   * visits: only a later visit's reading ends the mark. */
+  const markedDuring = new Map<string, Set<object>>();
   /** Each visit's presented thread, by its `thread:` key. */
   const presenting = new Map<object, string>();
   /** Threads marked unread while presented, and the visits presenting them:
@@ -507,13 +504,13 @@ export function createUnread({
   const shields = (local: string, visit: object) =>
     !!(
       local.startsWith("msg:")
-        ? markedWhileShown.get(local.slice(4))
+        ? markedDuring.get(local.slice(4))
         : markedWhilePresented.get(local)
     )?.has(visit);
   function leave(visit: object) {
-    shownBy.delete(visit);
+    visiting.delete(visit);
     presenting.delete(visit);
-    for (const marks of [markedWhileShown, markedWhilePresented])
+    for (const marks of [markedDuring, markedWhilePresented])
       for (const [id, holders] of marks)
         if (holders.delete(visit) && !holders.size) marks.delete(id);
   }
@@ -1947,105 +1944,24 @@ export function createUnread({
   // The read mark covering each device-local message or thread unread when it
   // was first seen. Any later advance, from this device or a peer, ends it.
   const localBases = new Map<string, number>();
-  /** Revision and baseline of a mark whose unresolved root has loaded. */
-  const resolvedBases = new Map<
-    string,
-    readonly [number | undefined, number, string]
-  >();
-  /** Resolutions saved or saving; a failed one is retried as captured. */
-  const coverSaves = new Map<string, Promise<void> | true>();
   const clearing = new Set<string>();
-  function localCover(key: string, state: ReadState) {
-    const separator = key.indexOf(":");
-    const kind = key.slice(0, separator);
-    const id = key.slice(separator + 1);
-    if (kind !== "msg" && kind !== "thread") return undefined;
-    indexEvidence();
-    const entry = byId.get(id);
-    const channel = entry?.channelId ?? reads.home(id);
-    return (
-      effectiveFrontier(
-        state,
-        key,
-        channel,
-        kind === "msg" ? entry?.rootId : undefined,
-      ) ?? -1
-    );
-  }
-  /** A reply marked before its root loaded takes its thread, and that
-   * thread's mark as its baseline, once its ancestry is known: saved, so a
-   * later advance clears it, even after a reload. */
-  function resolveCovers() {
-    if (closed) return;
-    for (const key of reads.localUnreadKeys()) {
-      const saved = reads.localCover(key);
-      const revision = reads.localUnread(key);
-      if (saved?.[3] !== UNRESOLVED_ROOT || revision === undefined) continue;
-      const captured = resolvedBases.get(key);
-      if (captured?.[0] === revision) {
-        if (!coverSaves.has(key))
-          save(key, revision, captured[1], saved[2], captured[2]);
-        continue;
-      }
-      indexEvidence();
-      const root = byId.get(key.slice(4))?.rootId;
-      if (!root) continue;
-      const base = Math.max(
-        saved[1],
-        effectiveFrontier(reads.state(), key, saved[2], root) ?? -1,
-      );
-      resolvedBases.set(key, [revision, base, root]);
-      save(key, revision, base, saved[2], root);
-    }
-    function save(
-      key: string,
-      revision: number,
-      base: number,
-      channel: string,
-      root: string,
-    ) {
-      const saving = reads
-        .resolveLocalCover(key, [revision, base, channel, root])
-        .then(
-          () => {
-            if (coverSaves.get(key) === saving) coverSaves.set(key, true);
-          },
-          () => {
-            if (coverSaves.get(key) === saving) coverSaves.delete(key);
-          },
-        );
-      coverSaves.set(key, saving);
-    }
-  }
+  /** A thread mark ends when its thread is read past where it stood when
+   * marked, on any device. Message marks end only when read here. */
   function endCoveredLocal() {
     if (closed) return;
-    resolveCovers();
     const state = reads.state();
     const live = new Set<string>();
     for (const key of reads.localUnreadKeys()) {
-      // A mark saved with its cover compares against that, not against
-      // whatever evidence this load happens to have.
+      if (!key.startsWith("thread:")) continue;
       const saved = reads.localCover(key);
-      // A reply marked before its root loaded resolves its thread later: the
-      // thread position it learns then is the baseline, not an advance.
-      // Until it is saved, a resolution made this load stands in for it.
       const revision = reads.localUnread(key);
-      const resolved =
-        saved?.[3] === UNRESOLVED_ROOT &&
-        resolvedBases.get(key)?.[0] === revision
-          ? resolvedBases.get(key)
-          : undefined;
-      const root = resolved
-        ? resolved[2]
-        : saved?.[3] === UNRESOLVED_ROOT
-          ? undefined
-          : saved?.[3] || undefined;
-      const at = saved
-        ? (effectiveFrontier(state, key, saved[2], root) ?? -1)
-        : localCover(key, state);
-      if (at === undefined) continue;
+      indexEvidence();
+      const root = key.slice(7);
+      const channel =
+        saved?.[2] ?? byId.get(root)?.channelId ?? reads.home(root);
+      const at = effectiveFrontier(state, key, channel) ?? -1;
       live.add(key);
-      const base = resolved ? resolved[1] : (saved?.[1] ?? localBases.get(key));
+      const base = saved?.[1] ?? localBases.get(key);
       if (base === undefined) localBases.set(key, at);
       else if (at > base && !clearing.has(key)) {
         clearing.add(key);
@@ -2061,11 +1977,6 @@ export function createUnread({
     }
     for (const key of localBases.keys())
       if (!live.has(key)) localBases.delete(key);
-    for (const key of resolvedBases.keys())
-      if (!live.has(key)) {
-        resolvedBases.delete(key);
-        coverSaves.delete(key);
-      }
   }
   const stopRead = reads.subscribe(publish);
   const stopLocal = reads.subscribe(endCoveredLocal);
@@ -2818,7 +2729,6 @@ export function createUnread({
       // projection affected by a deletion, including delete-of-edit chains.
     }
     if (evicted) dropOrphans();
-    if (changed.size) resolveCovers();
     if (changed.size) {
       // The session admits profiles from this same batch after unread evidence.
       if (profiles)
@@ -2872,6 +2782,23 @@ export function createUnread({
   }
   /** Coordination between agents has no unread state, so no unread intent
    * may be saved for it. */
+  /** The message marks an explicit read of `target` through `cut` reads:
+   * those in its conversation, made no later than revision `before`. */
+  function marksThrough(target: ReadTarget, cut: number, before: number) {
+    if (target.kind === "message") return [];
+    indexEvidence();
+    const dm = isDm(target.channelId);
+    return (byChannel.get(target.channelId) ?? [])
+      .filter(
+        (row) =>
+          row.event.created_at <= cut &&
+          (target.kind === "thread"
+            ? row.rootId === target.rootId
+            : dm || !row.parentId),
+      )
+      .map((row) => `msg:${row.event.id}`)
+      .filter((local) => (reads.localUnread(local) ?? Infinity) <= before);
+  }
   function refuseAgentCoordination(messageId: string) {
     const event = events.get(messageId);
     if (event && agentAudience(event))
@@ -3110,6 +3037,7 @@ export function createUnread({
       const observed = new Set<string>();
       const owned = !visit;
       const stay = visit ?? {};
+      visiting.set(stay, channelId);
       // Automatic reads take the channel's turn after manual marks, so each
       // saves in the order the person acted.
       const ordered = {
@@ -3199,7 +3127,6 @@ export function createUnread({
         view(
           ids: readonly string[],
           visible: (id: string, measured: boolean) => boolean,
-          measured = true,
         ) {
           if (!valid() || ids.length > 128) return;
           const verified = ids.filter((id) => {
@@ -3215,12 +3142,6 @@ export function createUnread({
             ids: new Set(verified),
             visible: (id, measured) => valid() && visible(id, measured),
           });
-          if (!measured) return;
-          const shown = new Set(verified);
-          shownBy.set(stay, shown);
-          for (const [id, holders] of markedWhileShown)
-            if (!shown.has(id) && holders.delete(stay) && !holders.size)
-              markedWhileShown.delete(id);
         },
         async catchUp(id: string, rootId?: string) {
           if (!valid()) return;
@@ -3307,21 +3228,8 @@ export function createUnread({
               endManual,
               endManual ? [channelId] : undefined,
             );
-            // A mark made while shown is saved as covered through this cut,
-            // so the advance alone does not end it; older marks end with it.
-            const covered = reminders.filter(
-              (local) => (reads.localCover(local)?.[1] ?? -1) >= cut,
-            );
-            if (covered.length)
-              await ordered.clearLocalUnread(
-                key,
-                covered,
-                (journal) =>
-                  current(journal) &&
-                  covered.every(
-                    (local) => manual(local, journal) <= manualRevision,
-                  ),
-              );
+            if (reminders.length)
+              await ordered.clearLocalUnread(key, reminders, fresh);
           }
         },
         async observe(ids: readonly string[]) {
@@ -3344,6 +3252,13 @@ export function createUnread({
               messageId: id,
             };
             const event = requireMessage(target, id);
+            // Reading it ends its reminder, unless this visit marked it.
+            const local = targetKey(target);
+            const ends = !!reads.localUnread(local) && !shields(local, stay);
+            const current = (journal: ReadJournal) =>
+              valid(journal) &&
+              requireMessage(target, id) === event &&
+              (!ends || manual(local, journal) <= manualRevision);
             indexEvidence();
             const entry = byId.get(id);
             const state = reads.state();
@@ -3359,26 +3274,12 @@ export function createUnread({
               ) ?? -1) >= event.created_at
             ) {
               // Shown: its own local reminder ends with no new read mark.
-              const local = targetKey(target);
-              if (reads.localUnread(local) && !shields(local, stay))
-                await ordered.clearLocalUnread(
-                  local,
-                  [local],
-                  (journal) =>
-                    valid(journal) &&
-                    requireMessage(target, id) === event &&
-                    manual(local, journal) <= manualRevision,
-                );
+              if (ends) await ordered.clearLocalUnread(local, [local], current);
               observed.add(id);
               continue;
             }
-            await ordered.read(
-              targetKey(target),
-              event.created_at,
-              (journal) =>
-                valid(journal) && requireMessage(target, id) === event,
-              false,
-            );
+            await ordered.read(local, event.created_at, current, false);
+            if (ends) await ordered.clearLocalUnread(local, [local], current);
             observed.add(id);
           }
         },
@@ -3386,7 +3287,8 @@ export function createUnread({
     },
     async markThrough(target, id) {
       const event = requireMessage(target, id),
-        generation = epoch;
+        generation = epoch,
+        clicked = reads.revision();
       return serialize(target.channelId, () =>
         reads.read(
           targetKey(target),
@@ -3396,6 +3298,10 @@ export function createUnread({
             generation === epoch &&
             requireMessage(target, id) === event,
           true,
+          [
+            targetKey(target),
+            ...marksThrough(target, event.created_at, clicked),
+          ],
         ),
       );
     },
@@ -3414,6 +3320,7 @@ export function createUnread({
       }));
       // Reserve one saved cut at the click, before any newer manual action.
       const cut = reads.captureLocalUnreadRevision();
+      const clicked = reads.revision();
       return admitted.map(({ target, messageId, event }) => {
         const fence = reads.captureLocalUnread([targetKey(target)], cut);
         return () =>
@@ -3426,7 +3333,10 @@ export function createUnread({
                 generation === epoch &&
                 requireMessage(target, messageId) === event,
               true,
-              undefined,
+              [
+                targetKey(target),
+                ...marksThrough(target, event.created_at, clicked),
+              ],
               fence,
             ),
           );
@@ -3810,35 +3720,11 @@ export function createUnread({
       };
       if (!valid()) throw new Error("Unread target unavailable");
       if (target.kind === "message") refuseAgentCoordination(target.messageId);
-      // A message marked while shown counts as read through everything the
-      // conversation held then: that visit's own reading keeps it, and
-      // reading anything newer, or a later visit, ends it.
-      let through: number | undefined;
       if (target.kind === "message") {
-        indexEvidence();
         const holders = new Set<object>();
-        for (const [visit, shown] of shownBy)
-          if (shown.has(target.messageId)) holders.add(visit);
-        if (holders.size) {
-          markedWhileShown.set(target.messageId, holders);
-          // Only its own conversation: its thread, a whole DM, or a
-          // channel's top-level messages. Newer posts elsewhere do not
-          // shield it from reading a newer arrival here.
-          // A DM reads as one conversation; a reply waits for its thread.
-          const rows = byChannel.get(target.channelId) ?? [];
-          const marked = byId.get(target.messageId);
-          const root = marked?.rootId;
-          const dm = isDm(target.channelId);
-          if (dm || root || !marked?.parentId)
-            for (const row of rows)
-              if (
-                dm ||
-                (root
-                  ? row.event.id === root || row.rootId === root
-                  : !row.parentId || row.broadcast)
-              )
-                through = Math.max(through ?? -1, row.event.created_at);
-        }
+        for (const [visit, channel] of visiting)
+          if (channel === target.channelId) holders.add(visit);
+        if (holders.size) markedDuring.set(target.messageId, holders);
       }
       if (target.kind === "thread") {
         const holders = new Set<object>();
@@ -3850,21 +3736,27 @@ export function createUnread({
         key,
         valid,
         (save) => serialize(target.channelId, save),
-        target.kind === "channel"
-          ? undefined
-          : {
-              channelId: target.channelId,
-              rootId:
-                target.kind === "message"
-                  ? (byId.get(target.messageId)?.rootId ??
-                    (byId.get(target.messageId)?.parentId
-                      ? UNRESOLVED_ROOT
-                      : undefined))
-                  : undefined,
-              through,
-            },
+        // A message mark stays on this device until it is read here.
+        target.kind === "thread" ? { channelId: target.channelId } : undefined,
       );
       endCoveredLocal();
+      // A reply in a thread you don't follow would never show as unread, so
+      // marking it follows the thread, as replying would.
+      const root =
+        target.kind === "message"
+          ? byId.get(target.messageId)?.rootId
+          : undefined;
+      const rootEvent = root ? events.get(root) : undefined;
+      if (
+        root &&
+        !isDm(target.channelId) &&
+        !(rootEvent && agentAudience(rootEvent)) &&
+        !capability.following(target.channelId, root)
+      )
+        // The mark is saved; a follow that fails to save leaves it standing.
+        void capability
+          .follow(target.channelId, root, true)
+          .catch(() => undefined);
       return result;
     },
     async clearUnreadLocal(target) {

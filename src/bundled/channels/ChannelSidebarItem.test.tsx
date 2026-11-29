@@ -709,6 +709,25 @@ it.each([
       view.container.querySelector("[data-channel-priority]"),
     ).toBeInTheDocument();
     act(() => state.mute(true));
+    // A message marked unread shows through mute.
+    act(() =>
+      state.unread(3, 0, {
+        observedCount: 1,
+        attentionCount: 0,
+        threadCount: 0,
+        markedCount: 1,
+      }),
+    );
+    expect(row()).toHaveAttribute("data-ordinary");
+    act(() =>
+      state.unread(3, 0, {
+        observedCount: 3,
+        attentionCount: 0,
+        threadCount: 0,
+        markedCount: 0,
+      }),
+    );
+    expect(row()).not.toHaveAttribute("data-ordinary");
     act(() => state.manual());
     expect(row()).toHaveAttribute("data-ordinary");
     expect(

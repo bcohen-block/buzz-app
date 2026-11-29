@@ -4284,7 +4284,7 @@ it.each(["catchUp", "observe"] as const)(
   },
 );
 
-it("bottom catch-up ends a manual channel unread but keeps marked messages", async () => {
+it("bottom catch-up ends a manual channel unread and the marked messages it reads", async () => {
   const h = setup();
   h.grant("room");
   const marked = message(h.alice, "room", "marked", 11);
@@ -4304,7 +4304,7 @@ it("bottom catch-up ends a manual channel unread but keeps marked messages", asy
   await lease.catchUp(bottom.id);
   expect(h.journal()?.state.frontiers).toMatchObject({ room: 12 });
   expect(h.journal()?.localUnread).not.toHaveProperty("room");
-  expect(h.session.unread.snapshot(markedTarget).manual).toBe("local-only");
+  expect(h.session.unread.snapshot(markedTarget).manual).toBe("none");
   lease.dispose();
   // Already caught up: reaching the bottom again still ends a new manual unread.
   await h.session.unread.markUnreadLocal(h.target);
@@ -4375,7 +4375,7 @@ it("thread bottom catch-up clears only its thread and ignores a peer thread over
   expect(h.session.unread.threadReadThrough("room", other.id)).toBeLessThan(12);
   expect(h.session.unread.snapshot(thread)).toMatchObject({
     observedCount: 0,
-    manual: "local-only",
+    manual: "none",
   });
   expect(h.session.unread.attention("room", sibling.id).unread).toBe(true);
   // Real encrypted marker carrying a peer `thread:` override group.
@@ -4960,7 +4960,7 @@ it.each([
       }),
   ],
 ] as const)(
-  "a DM thread reader reads its replies past an earlier message kept unread by %s",
+  "a DM thread reader reads its replies but leaves an earlier message kept unread by %s",
   async (_, mark) => {
     const h = setup();
     h.grant("dm");
@@ -4986,13 +4986,12 @@ it.each([
     const thread = unread.reading("dm", topic.id);
     await thread.observe([reply.id]);
     thread.dispose();
-    // The mark does not stop the read; the DM frontier passing it ends it
-    // (NIP-RS device-local overrides, clause a).
+    // The mark does not stop the read, and the thread pane never showed the
+    // marked message, so it stays unread.
     expect(frontier()).toBe(30);
     expect(unread.attention("dm", reply.id).unread).toBe(false);
-    await expect
-      .poll(() => unread.attention("dm", marked.id).unread)
-      .toBe(false);
+    await flush();
+    expect(unread.attention("dm", marked.id).unread).toBe(true);
   },
 );
 
@@ -7949,49 +7948,7 @@ it("channel catch-up stops at the newest top-level post, never a broadcast reply
   lease.dispose();
 });
 
-it("a reply marked before its root loads learns the thread position, then clears on a real advance", async () => {
-  const h = setup();
-  h.grant("room");
-  const root = message(h.alice, "room", "root", 11);
-  const reply = message(h.alice, "room", "reply", 12, [
-    ["e", root.id, "", "reply"],
-  ]);
-  h.emit([root, reply]);
-  let lease = h.session.unread.reading("room", root.id);
-  await lease.catchUp(reply.id, root.id);
-  lease.dispose();
-  const saved = h.journal();
-  if (!saved) throw new Error("Missing journal");
-  h.dispose();
-  // A reload where only the reply is retained when it is marked.
-  const r = setup({}, true, () => saved);
-  r.grant("room");
-  r.emit([reply]);
-  const key = `msg:${reply.id}`;
-  await r.session.unread.markUnreadLocal({
-    kind: "message",
-    channelId: "room",
-    messageId: reply.id,
-  });
-  expect(r.journal()?.localCovers?.[key]?.[3]).toBe("?");
-  // Learning the thread position that already covered it is not a read.
-  r.grant("other");
-  r.emit([root]);
-  await r.session.unread.markChannelRead("other");
-  await flush();
-  expect(r.journal()?.localUnread[key]).toBeDefined();
-  // A real advance of that thread is.
-  const later = message(r.alice, "room", "later", 15, [
-    ["e", root.id, "", "reply"],
-  ]);
-  r.emit([later]);
-  lease = r.session.unread.reading("room", root.id);
-  await lease.catchUp(later.id, root.id);
-  lease.dispose();
-  await vi.waitFor(() => expect(r.journal()?.localUnread[key]).toBeUndefined());
-});
-
-it("Undo of a read restores a local reminder's cover, across a reload", async () => {
+it("Undo of a read restores a message mark, across a reload", async () => {
   const h = setup();
   h.grant("room");
   const top = message(h.alice, "room", "top", 11);
@@ -8004,11 +7961,10 @@ it("Undo of a read restores a local reminder's cover, across a reload", async ()
   });
   const result = await requireCapturedRead(h.session.unread, [top.id]);
   assert(result.undo);
-  expect(h.journal()?.localCovers?.[key]).toBeUndefined();
+  expect(h.journal()?.localUnread[key]).toBeUndefined();
   await result.undo();
   const revision = h.journal()?.localUnread[key];
   expect(revision).toBeGreaterThan(0);
-  expect(h.journal()?.localCovers?.[key]).toEqual([revision, -1, "room", ""]);
   const saved = h.journal();
   if (!saved) throw new Error("Missing journal");
   h.dispose();
@@ -8017,8 +7973,7 @@ it("Undo of a read restores a local reminder's cover, across a reload", async ()
   r.emit([top]);
   await flush();
   expect(r.journal()?.localUnread[key]).toBe(revision);
-  expect(r.journal()?.localCovers?.[key]).toEqual([revision, -1, "room", ""]);
-  // The restored cover still ends on a real advance.
+  // Reading it again ends it.
   clock(30);
   await r.session.unread.markChannelRead("room");
   await vi.waitFor(() => expect(r.journal()?.localUnread[key]).toBeUndefined());
@@ -8054,46 +8009,16 @@ it("channel catch-up at an unchanged mark clears covered top-level reminders onl
   expect(h.journal()?.state.frontiers.room).toBe(13);
   expect(h.journal()?.localUnread[`msg:${tall.id}`]).toBeUndefined();
   expect(h.journal()?.localUnread[`msg:${reply.id}`]).toBeDefined();
-  // A mark saved after the lease began survives that lease's catch-up.
+  // A mark made during a visit survives that visit's catch-up.
   lease = h.session.unread.reading("room");
   await h.session.unread.markUnreadLocal({
     kind: "message",
     channelId: "room",
     messageId: tall.id,
   });
-  await expect(lease.catchUp(bottom.id)).rejects.toThrow(
-    "Reading observation expired",
-  );
+  await lease.catchUp(bottom.id);
   lease.dispose();
   expect(h.journal()?.localUnread[`msg:${tall.id}`]).toBeDefined();
-});
-
-it("a local reminder saves its read mark, so an advance while closed clears it on reload", async () => {
-  const h = setup();
-  h.grant("room");
-  const top = message(h.alice, "room", "top", 11);
-  h.emit([top]);
-  const key = `msg:${top.id}`;
-  await h.session.unread.markUnreadLocal({
-    kind: "message",
-    channelId: "room",
-    messageId: top.id,
-  });
-  const saved = h.journal();
-  if (!saved) throw new Error("Missing journal");
-  h.dispose();
-  // Another window read the channel while this owner was closed.
-  const advanced: ReadJournal = {
-    ...saved,
-    state: {
-      ...saved.state,
-      frontiers: { ...saved.state.frontiers, room: 20 },
-    },
-  };
-  const r = setup({}, true, () => advanced);
-  r.grant("room");
-  r.emit([top]);
-  await vi.waitFor(() => expect(r.journal()?.localUnread[key]).toBeUndefined());
 });
 
 it("Undo of a channel read keeps a thread reminder's cover across a reload before its root loads", async () => {
@@ -8156,10 +8081,10 @@ it("a message marked unread while shown stays unread until a later visit", async
     messageId: reply.id,
   });
   // The reader renews its lease after the mark and keeps showing the reply.
-  lease.view([], () => false, false);
+  lease.view([], () => false);
   lease.dispose();
   lease = h.session.unread.reading("room", root.id, visit);
-  lease.view([], () => true, false);
+  lease.view([], () => true);
   lease.view([root.id, reply.id], () => true);
   await lease.observe([reply.id]);
   await lease.catchUp(reply.id, root.id);
@@ -8180,153 +8105,7 @@ it("a message marked unread while shown stays unread until a later visit", async
   expect(h.journal()?.localUnread[key]).toBeUndefined();
 });
 
-it("a completed measurement without the marked row ends its visit's protection, whatever another pane shows", async () => {
-  const h = setup();
-  h.grant("room");
-  const top = message(h.alice, "room", "top", 11);
-  h.emit([top]);
-  const key = `msg:${top.id}`;
-  const visit = {};
-  const pane = {};
-  const lease = h.session.unread.reading("room", undefined, visit);
-  lease.view([top.id], () => true);
-  await lease.observe([top.id]);
-  const held = h.session.unread.reading("room", undefined, pane);
-  held.view([top.id], () => true);
-  await h.session.unread.markUnreadLocal({
-    kind: "message",
-    channelId: "room",
-    messageId: top.id,
-  });
-  // Measured away, then shown again on a renewed lease of the same visit.
-  lease.view([], () => true);
-  lease.dispose();
-  const back = h.session.unread.reading("room", undefined, visit);
-  back.view([top.id], () => true);
-  await back.observe([top.id]);
-  back.dispose();
-  held.dispose();
-  expect(h.journal()?.localUnread[key]).toBeUndefined();
-});
-
-async function unresolvedReply(
-  beforeRoot?: (r: ReturnType<typeof setup>) => void,
-) {
-  const h = setup();
-  h.grant("room");
-  const root = message(h.alice, "room", "root", 11);
-  const reply = message(h.alice, "room", "reply", 12, [
-    ["e", root.id, "", "reply"],
-  ]);
-  const top = message(h.alice, "room", "top", 20);
-  h.emit([channelMetadata(h, "stream"), root, reply, top]);
-  let lease = h.session.unread.reading("room");
-  await lease.catchUp(top.id);
-  lease.dispose();
-  const later = message(h.alice, "room", "later reply", 25, [
-    ["e", root.id, "", "reply"],
-  ]);
-  h.emit([later]);
-  lease = h.session.unread.reading("room", root.id);
-  await lease.catchUp(later.id, root.id);
-  lease.dispose();
-  const saved = h.journal();
-  if (!saved) throw new Error("Missing journal");
-  expect(saved.state.frontiers).toMatchObject({
-    room: 20,
-    [`thread:${root.id}`]: 25,
-  });
-  h.dispose();
-  const r = setup({}, true, () => saved);
-  r.grant("room");
-  r.emit([channelMetadata(r, "stream"), reply]);
-  const key = `msg:${reply.id}`;
-  await r.session.unread.markUnreadLocal({
-    kind: "message",
-    channelId: "room",
-    messageId: reply.id,
-  });
-  expect(r.journal()?.localCovers?.[key]?.[3]).toBe("?");
-  beforeRoot?.(r);
-  r.emit([root]);
-  return { r, root, reply, key };
-}
-
-it("a resolved root's thread mark is the baseline, and the next channel advance clears it", async () => {
-  const { r, root, key } = await unresolvedReply();
-  await vi.waitFor(() =>
-    expect(r.journal()?.localCovers?.[key]?.slice(1)).toEqual([
-      25,
-      "room",
-      root.id,
-    ]),
-  );
-  expect(r.journal()?.localUnread[key]).toBeDefined();
-  clock(40);
-  const next = message(r.alice, "room", "next", 30);
-  r.emit([next]);
-  const lease = r.session.unread.reading("room");
-  await lease.catchUp(next.id);
-  lease.dispose();
-  await vi.waitFor(() => expect(r.journal()?.localUnread[key]).toBeUndefined());
-});
-
-it("a resolved root survives a reload, so a peer's thread advance clears it", async () => {
-  const { r, root, key } = await unresolvedReply();
-  await vi.waitFor(() =>
-    expect(r.journal()?.localCovers?.[key]?.[3]).toBe(root.id),
-  );
-  const saved = r.journal();
-  if (!saved) throw new Error("Missing journal");
-  r.dispose();
-  const advanced: ReadJournal = {
-    ...saved,
-    state: {
-      ...saved.state,
-      frontiers: { ...saved.state.frontiers, [`thread:${root.id}`]: 35 },
-    },
-  };
-  const again = setup({}, true, () => advanced);
-  again.grant("room");
-  again.grant("other");
-  await again.session.unread.markChannelRead("other");
-  await vi.waitFor(() =>
-    expect(again.journal()?.localUnread[key]).toBeUndefined(),
-  );
-});
-
-it("a failed save of a resolved root is retried as captured, so a peer's thread advance clears it after a reload", async () => {
-  const { r, root, key } = await unresolvedReply((r) => r.failSave());
-  // An unrelated save succeeds; the resolution is saved as first captured.
-  r.grant("other");
-  await r.session.unread.markChannelRead("other");
-  await vi.waitFor(() =>
-    expect(r.journal()?.localCovers?.[key]?.slice(1)).toEqual([
-      25,
-      "room",
-      root.id,
-    ]),
-  );
-  const saved = r.journal();
-  if (!saved) throw new Error("Missing journal");
-  r.dispose();
-  const advanced: ReadJournal = {
-    ...saved,
-    state: {
-      ...saved.state,
-      frontiers: { ...saved.state.frontiers, [`thread:${root.id}`]: 30 },
-    },
-  };
-  const again = setup({}, true, () => advanced);
-  again.grant("room");
-  again.grant("other");
-  await again.session.unread.markChannelRead("other");
-  await vi.waitFor(() =>
-    expect(again.journal()?.localUnread[key]).toBeUndefined(),
-  );
-});
-
-it("an advance's projected clear keeps a reminder another window marked again meanwhile", async () => {
+it("an advance's projected clear keeps a thread mark another window made again meanwhile", async () => {
   const h = setup();
   const viewer = h.viewer.pubkey;
   const disk: { journal: ReadJournal | undefined } = { journal: undefined };
@@ -8372,11 +8151,11 @@ it("an advance's projected clear keeps a reminder another window marked again me
     return { reads, unread, storage };
   };
   const root = message(h.alice, "room", "root", 10);
-  const key = `msg:${root.id}`;
+  const key = `thread:${root.id}`;
   const target = {
-    kind: "message" as const,
+    kind: "thread" as const,
     channelId: "room",
-    messageId: root.id,
+    rootId: root.id,
   };
   const a = owner();
   let release = () => {};
@@ -8465,114 +8244,8 @@ it("a DM message marked unread stays in Activity after leaving until you come ba
   expect(h.journal()?.localUnread[`msg:${first.id}`]).toBeUndefined();
 });
 
-it("a DM message marked unread while shown outlasts that visit's reading until a newer message is read", async () => {
-  const h = setup();
-  h.grant("room");
-  h.emit([channelMetadata(h, "dm")]);
-  const first = message(h.alice, "room", "first", 11);
-  h.emit([first]);
-  const unread = h.session.unread;
-  const visit = {};
-  const lease = unread.reading("room", undefined, visit);
-  lease.view([first.id], () => true);
-  await unread.markUnreadLocal({
-    kind: "message",
-    channelId: "room",
-    messageId: first.id,
-  });
-  // Its first dwell advances the read mark past it, then dwells again at
-  // that position; neither ends it once the queued writes settle.
-  await lease.observe([first.id]);
-  await flush();
-  const again = unread.reading("room", undefined, visit);
-  again.view([first.id], () => true);
-  await again.observe([first.id]);
-  again.dispose();
-  await flush();
-  expect(h.journal()?.state.frontiers.room).toBe(11);
-  expect(unread.attention("room", first.id).unread).toBe(true);
-
-  // Reading a newer arrival in the same visit covers it, which ends it.
-  const second = message(h.alice, "room", "second", 12);
-  h.emit([second]);
-  const next = unread.reading("room", undefined, visit);
-  next.view([first.id, second.id], () => true);
-  await next.observe([second.id]);
-  next.dispose();
-  lease.dispose();
-  unread.leave(visit);
-  await vi.waitFor(() =>
-    expect(h.journal()?.localUnread[`msg:${first.id}`]).toBeUndefined(),
-  );
-});
-
-it("a reply marked unread while shown ends when a newer reply in its thread is read, despite newer posts elsewhere", async () => {
-  const h = setup();
-  h.grant("room");
-  const root = message(h.alice, "room", "root", 10);
-  const reply = message(h.alice, "room", "reply", 11, [
-    ["e", root.id, "", "reply"],
-  ]);
-  const elsewhere = message(h.alice, "room", "elsewhere", 100);
-  h.emit([root, reply, elsewhere]);
-  const unread = h.session.unread;
-  const visit = {};
-  const lease = unread.reading("room", root.id, visit);
-  lease.view([root.id, reply.id], () => true);
-  await unread.markUnreadLocal({
-    kind: "message",
-    channelId: "room",
-    messageId: reply.id,
-  });
-  expect(unread.attention("room", reply.id).unread).toBe(true);
-  const newer = message(h.alice, "room", "newer reply", 20, [
-    ["e", root.id, "", "reply"],
-  ]);
-  h.emit([newer]);
-  await lease.catchUp(newer.id, root.id);
-  lease.dispose();
-  unread.leave(visit);
-  await vi.waitFor(() =>
-    expect(h.journal()?.localUnread[`msg:${reply.id}`]).toBeUndefined(),
-  );
-});
-
-it("a channel message marked unread while shown ends when a later visit catches up past it", async () => {
-  const h = setup();
-  h.grant("room");
-  const first = message(h.alice, "room", "first", 100);
-  h.emit([first]);
-  const unread = h.session.unread;
-  const before = unread.reading("room");
-  await before.catchUp(first.id);
-  before.dispose();
-  const second = message(h.alice, "room", "second", 200);
-  h.emit([second]);
-  const visit = {};
-  const lease = unread.reading("room", undefined, visit);
-  lease.view([first.id, second.id], () => true);
-  await unread.markUnreadLocal({
-    kind: "message",
-    channelId: "room",
-    messageId: first.id,
-  });
-  lease.dispose();
-  unread.leave(visit);
-  await flush();
-  expect(unread.attention("room", first.id).unread).toBe(true);
-
-  // A later visit catches up to the newer message without showing the mark.
-  const back = unread.reading("room");
-  await back.catchUp(second.id);
-  back.dispose();
-  await vi.waitFor(() =>
-    expect(h.journal()?.localUnread[`msg:${first.id}`]).toBeUndefined(),
-  );
-  expect(h.journal()?.state.frontiers.room).toBe(200);
-});
-
 it.each([false, true])(
-  "a DM read after Mark as unread ends it, whichever saves first (mark saved first: %s)",
+  "a DM mark outlasts its own visit's later reading, whichever saves first (mark saved first: %s)",
   async (savedFirst) => {
     const h = setup();
     h.grant("room");
@@ -8612,6 +8285,12 @@ it.each([false, true])(
     await Promise.all([earlier, marking, reading]);
     await flush();
     expect(h.journal()?.state.frontiers.room).toBe(12);
+    expect(unread.attention("room", first.id).unread).toBe(true);
+    // A later visit reading it ends it.
+    unread.leave(visit);
+    const later = unread.reading("room");
+    await later.observe([first.id]);
+    later.dispose();
     expect(unread.attention("room", first.id).unread).toBe(false);
   },
 );
@@ -8759,4 +8438,104 @@ it.each([
     await vi.waitFor(() =>
       expect(h.journal()?.state.frontiers[`seen:msg:${mention.id}`]).toBe(100),
     );
+});
+
+it.each([
+  ["a DM message", "dm"],
+  ["a thread reply", "reply"],
+  ["a channel message", "top"],
+] as const)(
+  "%s marked unread ends only on a later visit's reading or an explicit read",
+  async (_, kind) => {
+    const h = setup();
+    h.grant("room");
+    h.emit([channelMetadata(h, kind === "dm" ? "dm" : "stream")]);
+    const root = message(h.alice, "room", "root", 10);
+    const tags = kind === "reply" ? [["e", root.id, "", "reply"]] : [];
+    const marked = message(h.alice, "room", "marked", 11, tags);
+    const newer = message(h.alice, "room", "newer", 12, tags);
+    h.emit([root, marked, newer]);
+    const unread = h.session.unread;
+    const rootId = kind === "reply" ? root.id : undefined;
+    const read = async (visit: object) => {
+      const lease = unread.reading("room", rootId, visit);
+      lease.view([marked.id, newer.id], () => true);
+      await lease.observe([marked.id, newer.id]);
+      await lease.catchUp(newer.id, rootId);
+      lease.dispose();
+      await flush();
+    };
+    const mark = () =>
+      unread.markUnreadLocal({
+        kind: "message",
+        channelId: "room",
+        messageId: marked.id,
+      });
+    const isUnread = () => unread.attention("room", marked.id).unread;
+    const visit = {};
+    await read(visit);
+    await mark();
+    expect(isUnread()).toBe(true);
+    // The visit that marked it reads on without ending it.
+    await read(visit);
+    expect(isUnread()).toBe(true);
+    // A later visit reading it does.
+    unread.leave(visit);
+    await read({});
+    expect(isUnread()).toBe(false);
+    // So does Mark as read.
+    await mark();
+    await unread.markMessageRead("room", marked.id);
+    expect(isUnread()).toBe(false);
+    // And reading its conversation through it.
+    await mark();
+    await unread.markThrough(
+      rootId
+        ? { kind: "thread", channelId: "room", rootId }
+        : { kind: "channel", channelId: "room" },
+      newer.id,
+    );
+    expect(isUnread()).toBe(false);
+  },
+);
+
+it("marking a reply unread follows its thread, for good, unless agents coordinate there", async () => {
+  const stored = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => stored.get(key) ?? null,
+    setItem: (key: string, value: string) => stored.set(key, value),
+  });
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  const h = setup();
+  h.grant("room");
+  const root = message(h.alice, "room", "root", 10);
+  const reply = message(h.alice, "room", "reply", 11, [
+    ["e", root.id, "", "reply"],
+  ]);
+  const agents = message(h.alice, "room", "agents", 12, [
+    ["audience", "agents"],
+  ]);
+  const aside = message(h.alice, "room", "aside", 13, [
+    ["e", agents.id, "", "reply"],
+  ]);
+  h.emit([root, reply, agents, aside]);
+  const unread = h.session.unread;
+  expect(unread.following("room", root.id)).toBe(false);
+  await unread.markUnreadLocal({
+    kind: "message",
+    channelId: "room",
+    messageId: reply.id,
+  });
+  await vi.waitFor(() => expect(unread.following("room", root.id)).toBe(true));
+  await unread.markMessageRead("room", reply.id);
+  expect(unread.following("room", root.id)).toBe(true);
+  await unread.markUnreadLocal({
+    kind: "message",
+    channelId: "room",
+    messageId: aside.id,
+  });
+  await flush();
+  expect(unread.following("room", agents.id)).toBe(false);
 });
