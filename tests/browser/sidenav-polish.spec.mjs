@@ -50,21 +50,29 @@ test("sidebar scrollbar stays close to the divider without clipping its native t
     if (!(frame instanceof HTMLElement))
       throw new Error("Missing sidebar frame");
     const panel = viewport.closest('[aria-label="Sidebar"]');
+    const sheet = viewport.closest(".shell-workspace");
     const bounds = viewport.getBoundingClientRect();
     const panelBounds = panel.getBoundingClientRect();
+    const sheetBounds = sheet.getBoundingClientRect();
+    const sheetGap = Number.parseFloat(getComputedStyle(sheet).paddingTop);
+    const paddingTop = Number.parseFloat(getComputedStyle(viewport).paddingTop);
     return {
       rightInset: panelBounds.right - bounds.right,
       clipped: bounds.right > frame.getBoundingClientRect().right,
-      paddingTop: Number.parseFloat(getComputedStyle(viewport).paddingTop),
+      reachesSheetEdge: Math.abs(bounds.top - sheetBounds.top) < 0.5,
+      firstCardAtGap: sheetGap > 0 && Math.abs(paddingTop - sheetGap) < 0.5,
       scrollbarWidth: viewport.offsetWidth - viewport.clientWidth,
     };
   });
-  // Cards scroll without a visible scrollbar, and nothing above the first card
-  // adds space, so its top meets the conversation's.
+  // Cards scroll without a visible scrollbar. The list reaches up to the
+  // sheet's top edge, so a scrolled list fades out there, while its padding
+  // keeps the first card at rest one sheet gap down, meeting the
+  // conversation's top.
   expect(geometry).toEqual({
     rightInset: 0,
     clipped: false,
-    paddingTop: 0,
+    reachesSheetEdge: true,
+    firstCardAtGap: true,
     scrollbarWidth: 0,
   });
 });
