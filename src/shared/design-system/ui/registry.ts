@@ -668,9 +668,9 @@ export const COMPONENTS: readonly ComponentDefinition[] = [
     slug: "shimmer-text",
     name: "ShimmerText",
     purpose:
-      "Give a short live-work label, such as an agent's current step, a moving sheen while that work is live.",
+      "Give a short live-work label, such as an agent's current step, a gentle pulse while that work is live.",
     behavior:
-      "CSS-only decorative motion over subtle-to-standard text roles. Reduced motion shows plain text; the caller decides when work is live.",
+      "CSS-only compositor opacity pulse; never animate paint properties here, since live labels stay on screen while agents work. Reduced motion shows plain text; the caller decides when work is live.",
     variants: ["active (default)", "inactive", "reduced motion"],
     status: "proposed",
     collection: "components",

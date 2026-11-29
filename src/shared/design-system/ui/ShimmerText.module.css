@@ -2,28 +2,20 @@
   min-width: 0;
 }
 
+/* Opacity runs on the compositor. Animating a background-clip: text gradient
+   repaints the text on the main thread every frame, which keeps the CPU busy
+   whenever an agent is working. */
 @media (prefers-reduced-motion: no-preference) {
   .text[data-active] {
-    background: linear-gradient(
-      100deg,
-      var(--text-metadata) 35%,
-      var(--text-standard) 46%,
-      var(--text-standard) 54%,
-      var(--text-metadata) 65%
-    );
-    background-size: 200% 100%;
-    background-clip: text;
-    -webkit-background-clip: text;
-    color: transparent;
-    animation: text-shimmer 1.2s linear infinite;
+    animation: text-pulse 1.2s ease-in-out infinite alternate;
   }
 }
 
-@keyframes text-shimmer {
+@keyframes text-pulse {
   from {
-    background-position: 100% 0;
+    opacity: 1;
   }
   to {
-    background-position: -100% 0;
+    opacity: 0.55;
   }
 }
