@@ -8524,6 +8524,7 @@ it("a reply marked unread while shown ends when a newer reply in its thread is r
     channelId: "room",
     messageId: reply.id,
   });
+  expect(unread.attention("room", reply.id).unread).toBe(true);
   const newer = message(h.alice, "room", "newer reply", 20, [
     ["e", root.id, "", "reply"],
   ]);
@@ -8568,6 +8569,105 @@ it("a channel message marked unread while shown ends when a later visit catches 
     expect(h.journal()?.localUnread[`msg:${first.id}`]).toBeUndefined(),
   );
   expect(h.journal()?.state.frontiers.room).toBe(200);
+});
+
+it.each([false, true])(
+  "a DM read after Mark as unread ends it, whichever saves first (mark saved first: %s)",
+  async (savedFirst) => {
+    const h = setup();
+    h.grant("room");
+    h.emit([channelMetadata(h, "dm")]);
+    const older = message(h.alice, "room", "older", 10);
+    const first = message(h.alice, "room", "first", 11);
+    h.emit([older, first]);
+    const unread = h.session.unread;
+    const visit = {};
+    const lease = unread.reading("room", undefined, visit);
+    await lease.observe([first.id]);
+    lease.view([older.id, first.id], () => true);
+    await flush();
+    // The first mark's save is slow; the second waits behind it.
+    const held = h.holdSaveStarted();
+    const earlier = unread.markUnreadLocal({
+      kind: "message",
+      channelId: "room",
+      messageId: older.id,
+    });
+    await held.started;
+    const marking = unread.markUnreadLocal({
+      kind: "message",
+      channelId: "room",
+      messageId: first.id,
+    });
+    if (savedFirst) {
+      held.release();
+      await marking;
+    }
+    const newer = message(h.alice, "room", "newer", 12);
+    h.emit([newer]);
+    const dwell = unread.reading("room", undefined, visit);
+    dwell.view([first.id, newer.id], () => true);
+    const reading = dwell.observe([newer.id]);
+    held.release();
+    await Promise.all([earlier, marking, reading]);
+    await flush();
+    expect(h.journal()?.state.frontiers.room).toBe(12);
+    expect(unread.attention("room", first.id).unread).toBe(false);
+  },
+);
+
+it("a DM mark clicked while an earlier read is saving outlasts that read", async () => {
+  const h = setup();
+  h.grant("room");
+  h.emit([channelMetadata(h, "dm")]);
+  const older = message(h.alice, "room", "older", 10);
+  const first = message(h.alice, "room", "first", 11);
+  h.emit([older, first]);
+  const unread = h.session.unread;
+  const held = h.holdSaveStarted();
+  const lease = unread.reading("room");
+  const reading = lease.observe([first.id]);
+  await held.started;
+  const marking = unread.markUnreadLocal({
+    kind: "message",
+    channelId: "room",
+    messageId: older.id,
+  });
+  held.release();
+  await Promise.all([reading, marking]);
+  lease.dispose();
+  await flush();
+  expect(h.journal()?.state.frontiers.room).toBe(11);
+  expect(unread.attention("room", older.id).unread).toBe(true);
+});
+
+it("a DM thread reply marked while shown outlasts that visit reading the rest of the DM", async () => {
+  const h = setup();
+  h.grant("room");
+  h.emit([channelMetadata(h, "dm")]);
+  const root = message(h.alice, "room", "root", 10);
+  const reply = message(h.alice, "room", "reply", 11, [
+    ["e", root.id, "", "reply"],
+  ]);
+  const top = message(h.alice, "room", "top", 12);
+  h.emit([root, reply, top]);
+  const unread = h.session.unread;
+  const visit = {};
+  const thread = unread.reading("room", root.id, visit);
+  thread.view([root.id, reply.id], () => true);
+  await unread.markUnreadLocal({
+    kind: "message",
+    channelId: "room",
+    messageId: reply.id,
+  });
+  const main = unread.reading("room", undefined, visit);
+  main.view([top.id], () => true);
+  await main.observe([top.id]);
+  main.dispose();
+  await flush();
+  expect(h.journal()?.state.frontiers.room).toBe(12);
+  expect(unread.attention("room", reply.id).unread).toBe(true);
+  thread.dispose();
 });
 
 it("a channel message marked unread lights its row, even muted, but stays out of Activity", async () => {

@@ -3094,6 +3094,15 @@ export function createUnread({
       const observed = new Set<string>();
       const owned = !visit;
       const stay = visit ?? {};
+      // Automatic reads take the channel's turn after manual marks, so each
+      // saves in the order the person acted.
+      const ordered = {
+        read: (...args: Parameters<typeof reads.read>) =>
+          serialize(channelId, () => reads.read(...args)),
+        clearLocalUnread: (
+          ...args: Parameters<typeof reads.clearLocalUnread>
+        ) => serialize(channelId, () => reads.clearLocalUnread(...args)),
+      };
       const dispose = () => {
         active = false;
         handles.delete(dispose);
@@ -3152,7 +3161,7 @@ export function createUnread({
             (reads.state().frontiers[channelId] ?? -1) < cut ||
             manual(channelId) ||
             reminders.length
-              ? reads.read(
+              ? ordered.read(
                   channelId,
                   cut,
                   (journal) =>
@@ -3267,15 +3276,15 @@ export function createUnread({
             );
           if ((effectiveFrontier(state, key, channelId) ?? -1) >= cut) {
             if (endManual)
-              await reads.clearLocalUnread(
+              await ordered.clearLocalUnread(
                 channelId,
                 [channelId, ...reminders],
                 fresh,
               );
             else if (reminders.length)
-              await reads.clearLocalUnread(key, reminders, fresh);
+              await ordered.clearLocalUnread(key, reminders, fresh);
           } else {
-            await reads.read(
+            await ordered.read(
               key,
               cut,
               current,
@@ -3288,7 +3297,7 @@ export function createUnread({
               (local) => (reads.localCover(local)?.[1] ?? -1) >= cut,
             );
             if (covered.length)
-              await reads.clearLocalUnread(
+              await ordered.clearLocalUnread(
                 key,
                 covered,
                 (journal) =>
@@ -3336,7 +3345,7 @@ export function createUnread({
               // Shown: its own local reminder ends with no new read mark.
               const local = targetKey(target);
               if (reads.localUnread(local) && !shields(local, stay))
-                await reads.clearLocalUnread(
+                await ordered.clearLocalUnread(
                   local,
                   [local],
                   (journal) =>
@@ -3347,7 +3356,7 @@ export function createUnread({
               observed.add(id);
               continue;
             }
-            await reads.read(
+            await ordered.read(
               targetKey(target),
               event.created_at,
               (journal) =>
@@ -3791,17 +3800,20 @@ export function createUnread({
           // Only its own conversation: its thread, a whole DM, or a
           // channel's top-level messages. Newer posts elsewhere do not
           // shield it from reading a newer arrival here.
+          // A DM reads as one conversation; a reply waits for its thread.
           const rows = byChannel.get(target.channelId) ?? [];
           const marked = byId.get(target.messageId);
           const root = marked?.rootId;
           const dm = isDm(target.channelId);
-          for (const row of rows)
-            if (
-              root
-                ? row.event.id === root || row.rootId === root
-                : dm || !row.parentId || row.broadcast
-            )
-              through = Math.max(through ?? -1, row.event.created_at);
+          if (dm || root || !marked?.parentId)
+            for (const row of rows)
+              if (
+                dm ||
+                (root
+                  ? row.event.id === root || row.rootId === root
+                  : !row.parentId || row.broadcast)
+              )
+                through = Math.max(through ?? -1, row.event.created_at);
         }
       }
       if (target.kind === "thread") {
