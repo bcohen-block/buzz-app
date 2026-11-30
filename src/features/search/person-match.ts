@@ -162,12 +162,9 @@ export const normalizeName = (text: string) =>
  * and the last starts another, in any order. Returns the matched spans, as
  * `[from, length]` code point ranges of `chars`.
  */
-function wordsInAnyOrder(
-  chars: readonly string[],
-  start: number,
-  end: number,
-  needle: readonly string[],
-) {
+/** The words of `chars` between `start` and `end`: runs of letters, marks and
+ * digits, so `o'brien` and `smith-jones` are two words each. */
+function wordsOf(chars: readonly string[], start: number, end: number) {
   const words: { from: number; text: string }[] = [];
   for (let from = start; from < end; from += 1) {
     if (!isWord(chars[from]) || isWord(chars[from - 1])) continue;
@@ -175,7 +172,18 @@ function wordsInAnyOrder(
     while (stop < end && isWord(chars[stop])) stop += 1;
     words.push({ from, text: chars.slice(from, stop).join("") });
   }
-  const query = needle.join("").split(/\s+/u).filter(Boolean);
+  return words;
+}
+
+function wordsInAnyOrder(
+  chars: readonly string[],
+  start: number,
+  end: number,
+  needle: readonly string[],
+) {
+  const words = wordsOf(chars, start, end);
+  // The query splits into words as the name does.
+  const query = wordsOf(needle, 0, needle.length).map(({ text }) => text);
   const prefix = query.pop();
   if (!query.length || prefix === undefined) return undefined;
   const spans: [number, number][] = [];

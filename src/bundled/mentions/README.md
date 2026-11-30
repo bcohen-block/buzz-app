@@ -177,7 +177,8 @@ at tiers 0 and 1. Nothing else matches. Text inside a word does not match:
 `oney` does not find `Honey`. This check is the `matching` fixture section.
 
 **People search** (not mentions) MAY also match a query of several words in
-any order, as tier 4 after tier 3: split the query on whitespace; every word
+any order, as tier 4 after tier 3: split the query into words as the name is
+(runs of letters, marks and digits, so `smith-jones` is two); every word
 but the last equals a different word of the name, and the last starts another
 one. So `okafor ines` and `okafor in` find `Ines Okafor`, but `in ok` does not
 (only the last word may be a prefix), and `ines ines`
@@ -462,6 +463,7 @@ each choice supplies its own label.
 | Section | Tests |
 | --- | --- |
 | `matching` | Section 3. `expected` is the tier of `label` for `query` (0 to 3), or `null` when it does not match. |
+| `peopleSearch` | Section 3 people search, with tier 4 on. `expected` is the tier (0 to 4), or `null`. Mention choosers must not match a case here that `matching` does not. |
 | `ranking` | Sections 3 and 4. `expected` is the full ordered key list. |
 | `space` | Section 5 exact name among one complete choice set. The local-first step is tested only in the desktop UI tests. `expected` is a key or `null`. |
 | `query` | Section 2 syntax. `expected` is `{start, end, query}` or `null`. |

@@ -1086,7 +1086,7 @@ export function SearchResults({
       ].map((alias) =>
         alias === undefined
           ? Infinity
-          : (matchPerson(alias, authorNeedle, peopleSearch)?.tier ?? Infinity),
+          : (matchPerson(alias, authorNeedle)?.tier ?? Infinity),
       ),
     );
     return { pubkey, profile, label, verified, tier };
@@ -1094,7 +1094,7 @@ export function SearchResults({
   const authorChoices =
     authorToken && showAuthorPicker && authorAnswer
       ? rankedAuthors
-          .filter(({ tier }) => tier < 5)
+          .filter(({ tier }) => tier < 4)
           .filter(
             ({ pubkey }) =>
               !archiveHides(session.archives, pubkey, session.viewer) &&
@@ -1878,8 +1878,8 @@ export function SearchResults({
   // People and the conversations you have with them are one list, in the
   // People order: a one-to-one DM is the closest relationship (band 0) and a
   // group DM the next (band 1), as the exact name and the earlier pick lead
-  // either way. A DM found only by a looser match than any person can have
-  // (inside a word, initials, words in any order) follows every person.
+  // either way. A DM found only by a looser match than a later word (inside a
+  // word, initials, words in any order) follows every person.
   // Equal places put the most recent conversation first.
   const recency = (channel: ChannelSummary | undefined) =>
     channel ? (channel.lastActivityAt ?? channel.updatedAt ?? 0) : 0;

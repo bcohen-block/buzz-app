@@ -173,9 +173,9 @@
       "expected": 4
     },
     {
-      "name": "any_order_repeated_spaces",
-      "label": "Ines Okafor",
-      "query": "okafor  in",
+      "name": "any_order_punctuated_query",
+      "label": "Mary-Jane Watson",
+      "query": "watson mary-jane",
       "expected": 4
     },
     {
