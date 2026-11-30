@@ -101,6 +101,10 @@ if that desktop app is up and running.
   identity, and a sign-in to an account with no identity yet asks before making
   one. **Join with an invite link** joins a community by its invite link or
   address.
+- **Find an old identity on your Mac.** If Buzz has not found the old app, choose
+  **Find my Buzz identity on this Mac**. Buzz checks only when you click and uses
+  the identity it finds to sign you in. Your Mac may ask you to allow access.
+  This also works when the old app’s data folder has been deleted.
 - **Signed in as.** Join screens and an empty community list show which
   identity you're signed in as. Communities you expected missing? You may be
   signed in with a different identity: **Check your identity** opens

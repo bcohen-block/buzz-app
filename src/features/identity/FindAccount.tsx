@@ -17,6 +17,7 @@ export function FindAccount({
   signingIn,
   error,
   onLegacy,
+  canFindOnMac = false,
   onSignIn,
   onImport,
   onBack,
@@ -30,6 +31,7 @@ export function FindAccount({
   /** Why the last choice here failed. */
   error?: string | undefined;
   onLegacy: () => void;
+  canFindOnMac?: boolean;
   /** Absent in a build without a Builderlab sign-in. */
   onSignIn?: (() => void) | undefined;
   onImport: () => void;
@@ -58,6 +60,7 @@ export function FindAccount({
           <div className="flex flex-col gap-2">
             {legacy && (
               <Choice
+                primary
                 label="Continue with your Buzz identity"
                 description="Buzz was used on this computer before. Your computer may ask you to allow access."
                 disabled={busy}
@@ -66,10 +69,29 @@ export function FindAccount({
             )}
             {onSignIn && (
               <Choice
-                label="Sign in with Builderlab"
-                description="Use the email you signed in with before. If your identity was backed up, Buzz brings it back."
+                primary={!legacy}
+                label={
+                  legacy
+                    ? "Sign in with Builderlab instead"
+                    : "Sign in with Builderlab"
+                }
+                description={
+                  legacy
+                    ? "Signing in won’t remove the identity saved by old Buzz."
+                    : "Use the email you signed in with before. If your identity was backed up, Buzz brings it back."
+                }
                 disabled={busy}
                 onClick={onSignIn}
+              />
+            )}
+            {!legacy && canFindOnMac && (
+              <Choice
+                label={
+                  error ? "Try again" : "Find my Buzz identity on this Mac"
+                }
+                description="If you used Buzz here before, even if you deleted it, Buzz can check this Mac for it and use it to sign you in. Your Mac may ask you to allow access."
+                disabled={busy}
+                onClick={onLegacy}
               />
             )}
             <Choice
@@ -103,17 +125,33 @@ export function FindAccount({
 /** One way back in: a full-width row, as Welcome back lists them. */
 function Choice({
   label,
+  primary = false,
   description,
   disabled,
   returnFocus,
   onClick,
 }: {
   label: string;
+  primary?: boolean;
   description: ReactNode;
   disabled: boolean;
   returnFocus?: string;
   onClick: () => void;
 }) {
+  if (primary)
+    return (
+      <div className="flex flex-col gap-2 mb-2">
+        <Button
+          variant="prominent"
+          size="lg"
+          disabled={disabled}
+          onClick={onClick}
+        >
+          {label}
+        </Button>
+        <p className="m-0 text-body-sm text-subtle">{description}</p>
+      </div>
+    );
   return (
     <Button
       shape="control"

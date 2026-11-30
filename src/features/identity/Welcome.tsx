@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { OnboardingBack } from "./OnboardingBack";
 import {
   useEffect,
@@ -96,6 +96,7 @@ import {
   createSetup,
   findCommunities,
   importKey,
+  importLegacyKey,
   keepBackup,
   keyForAccount,
   linkKey,
@@ -225,6 +226,9 @@ export function Welcome({
   // Counts canceled sign-ins: a sign-in continues only if none was canceled
   // since it started, since the session may by then hold a later sign-in.
   const cancels = useRef(0);
+  const legacyImporting = useRef(false);
+  const [legacyError, setLegacyError] = useState<string>();
+  const canFindOnMac = isTauri() && /Mac/i.test(navigator.platform);
   const auth = useSyncExternalStore(login.subscribe, login.snapshot);
   const [setup] = useState(createSetup);
   // A key on this device opens the app; LinkedKeyCheck checks it against the
@@ -1010,6 +1014,36 @@ export function Welcome({
   const failedAfterKey =
     progress.status === "failed" && state.status === "ready";
   const blocked = failedAfterKey && progress.skipsLink;
+  /** Both paste and local recovery finish through the same account/backup lane. */
+  const completeKeyImport = () => {
+    const account = reads.current;
+    if (!account) {
+      if (finding) void setup.start([]);
+      else enterApp();
+    } else
+      void setup.start([
+        ...(!linked ? [linkKey(identity, account)] : []),
+        backedUp ? keepBackup(identity) : backupKey(account),
+        ...finish(),
+      ]);
+  };
+  const recoverLegacy = async () => {
+    if (legacyImporting.current) return;
+    legacyImporting.current = true;
+    // Fence both pending browser results and Open Buzz before native can publish.
+    cancels.current++;
+    if (login.snapshot().status === "pending") login.cancel();
+    requestedSignIn.current = () => {};
+    takeSignInRequest();
+    takeExpectedKey();
+    setLegacyError(undefined);
+    try {
+      await importLegacyKey(identity, linked);
+      completeKeyImport();
+    } finally {
+      legacyImporting.current = false;
+    }
+  };
   /**
    * The pages setup rests on. The first two may be reached before any sign-in,
    * for a found community; the rest only after one. A pause this
@@ -1045,6 +1079,26 @@ export function Welcome({
           <KeyImport
             expectedPubkey={linked}
             automaticBackup={!!current && (backedUp ? "kept" : true)}
+            onFindLegacy={
+              canFindOnMac && legacyAvailable === false
+                ? recoverLegacy
+                : undefined
+            }
+            recoverySignInLabel={
+              current ? "Try another email" : "Sign in with Builderlab"
+            }
+            onRecoverySignIn={
+              connect
+                ? () => {
+                    setFindingAccount(true);
+                    if (current) switchAccount();
+                    else {
+                      setup.reset();
+                      start(false);
+                    }
+                  }
+                : undefined
+            }
             onLost={
               linked && current
                 ? () =>
@@ -1076,17 +1130,7 @@ export function Welcome({
             }}
             onImport={async (nsec) => {
               await importKey(identity, nsec);
-              // A key brought for a found community joins it; one brought from
-              // Let's find your account opens the app on its saved communities.
-              if (!current) {
-                if (finding) void setup.start([]);
-                else enterApp();
-              } else
-                void setup.start([
-                  ...(!linked ? [linkKey(identity, current)] : []),
-                  backedUp ? keepBackup(identity) : backupKey(current),
-                  ...finish(),
-                ]);
+              completeKeyImport();
             }}
           />
         );
@@ -1281,7 +1325,11 @@ export function Welcome({
             return;
           // An import owns onboarding until it settles: a sign-in started now
           // could link the imported key to another account.
-          if (state.status === "missing" && state.busy) return;
+          if (
+            legacyImporting.current ||
+            (state.status === "missing" && state.busy)
+          )
+            return;
           setOtherOptions(false);
           resumeSignIn();
         };
@@ -1445,18 +1493,33 @@ export function Welcome({
       <WireframeScreen key="find-account">
         <FindAccount
           legacy={legacyAvailable}
+          canFindOnMac={canFindOnMac}
           busy={state.status === "missing" && state.busy}
           signingIn={auth.status === "pending"}
-          error={state.status === "missing" ? state.error : undefined}
+          error={
+            legacyError ??
+            (state.status === "missing" ? state.error : undefined)
+          }
           // A successful import lifts the gate with no setup, as old Buzz's
           // offer behind Join with an invite link does. A browser sign-in still waiting
           // is retired first, so a late reply can't link the imported key.
-          onLegacy={() => {
-            cancels.current++;
-            login.cancel();
-            void identity.importLegacy();
-          }}
-          onSignIn={connect ? () => start(false) : undefined}
+          onLegacy={() =>
+            void recoverLegacy().catch((error: unknown) => {
+              setLegacyError(
+                error instanceof Error
+                  ? error.message
+                  : "Couldn’t check this Mac. Try again.",
+              );
+            })
+          }
+          onSignIn={
+            connect
+              ? () => {
+                  setLegacyError(undefined);
+                  start(false);
+                }
+              : undefined
+          }
           onImport={() => {
             cancels.current++;
             login.cancel();

@@ -224,6 +224,39 @@ export async function importKey(identity: Identity, nsec: string) {
   saved(identity);
 }
 
+/** Explicit legacy recovery never creates a key or adopts a different account's key. */
+export async function importLegacyKey(identity: Identity, expected?: string) {
+  vacant(identity);
+  const before = identity.snapshot();
+  if (before.status !== "missing" || before.busy)
+    throw new Error(
+      "Wait for the current identity check to finish, then try again.",
+    );
+  await identity.importLegacy(expected);
+  const after = identity.snapshot();
+  if (after.status === "ready" && (!expected || after.viewer === expected))
+    return;
+  if (after.status === "missing") {
+    if (after.error === "No identity from the earlier Buzz app was found")
+      throw new Error("There’s no Buzz identity saved on this Mac.");
+    if (
+      after.error ===
+      "Secure storage access was denied; allow access explicitly and retry"
+    )
+      throw new Error(
+        "Buzz couldn’t check because access wasn’t allowed. Try again and choose Allow.",
+      );
+    if (!after.error && expected)
+      throw new Error(
+        "Buzz found a different identity on this Mac. Nothing was changed. Try another email or use the key linked to this account.",
+      );
+  }
+  saved(identity);
+  throw new Error(
+    "The recovered identity doesn’t match this account. Nothing was linked.",
+  );
+}
+
 /**
  * Real: the key bound to the signed-in account picks the lane. Binding is 1:1
  * and enforced, so a linked account must never be given a second key: it rests

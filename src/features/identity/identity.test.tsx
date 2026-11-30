@@ -997,16 +997,17 @@ it.each([
     );
     await user.click(await screen.findByRole("button", { name: RETURNING }));
     expect(await findAccountHeading()).toBeVisible();
-    const rows = await screen.findAllByRole("button", {
-      name: /^(Continue with your Buzz identity|Sign in with Builderlab|Use my private key)/,
-    });
     expect(
-      rows.map((row) => row.querySelector(".text-label")?.textContent),
-    ).toEqual([
-      ...(legacy ? ["Continue with your Buzz identity"] : []),
-      "Sign in with Builderlab",
-      "Use my private key",
-    ]);
+      await screen.findByRole("button", { name: CONNECT_ROW }),
+    ).toBeEnabled();
+    expect(
+      screen.getByRole("button", { name: /^Use my private key/ }),
+    ).toBeEnabled();
+    expect(
+      !!screen.queryByRole("button", {
+        name: /^Continue with your Buzz identity/,
+      }),
+    ).toBe(legacy);
     expect(connect).not.toHaveBeenCalled();
     expect(commands()).not.toContain("identity_create");
     await user.click(screen.getByRole("button", { name: "Back" }));
@@ -1445,36 +1446,42 @@ it("old Buzz's identity is offered only behind Join with an invite link, read on
   identity.dispose();
 });
 
-it("Continue with your Buzz identity while a Let’s find your account sign-in is still in the browser retires that sign-in, so its late reply links nothing", async () => {
-  const released = deferred<Credential>();
-  const connect = vi.fn(
-    (_signal: AbortSignal, _options: SignInOptions) => released.promise,
-  );
-  const bind = vi.fn((_pubkey: string) => Promise.resolve());
-  const { identity, account } = legacyLaunch(
-    Promise.resolve(true),
-    () => Promise.resolve(viewer),
-    connect,
-    unlinkedWith(bind),
-  );
-  const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: RETURNING }));
-  await user.click(await screen.findByRole("button", { name: CONNECT_ROW }));
-  expect(connect).toHaveBeenCalledTimes(1);
-  await user.click(
-    await screen.findByRole("button", {
-      name: /^Continue with your Buzz identity/,
-    }),
-  );
-  expect(await screen.findByText("Signed in")).toBeVisible();
-  expect(connect.mock.calls[0]?.[0].aborted).toBe(true);
-  await act(async () => released.resolve(credential));
-  await act(settled);
-  expect(account).not.toHaveBeenCalled();
-  expect(bind).not.toHaveBeenCalled();
-  expect(identity.snapshot()).toEqual({ status: "ready", viewer });
-  identity.dispose();
-});
+it.each([true, false])(
+  "local recovery (folder present: %s) retires browser sign-in so its late reply links nothing",
+  async (folder) => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    const released = deferred<Credential>();
+    const connect = vi.fn(
+      (_signal: AbortSignal, _options: SignInOptions) => released.promise,
+    );
+    const bind = vi.fn((_pubkey: string) => Promise.resolve());
+    const { identity, account } = legacyLaunch(
+      Promise.resolve(folder),
+      () => Promise.resolve(viewer),
+      connect,
+      unlinkedWith(bind),
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: RETURNING }));
+    await user.click(await screen.findByRole("button", { name: CONNECT_ROW }));
+    expect(connect).toHaveBeenCalledTimes(1);
+    await user.click(
+      await screen.findByRole("button", {
+        name: folder
+          ? /^Continue with your Buzz identity/
+          : /^Find my Buzz identity on this Mac/,
+      }),
+    );
+    expect(await screen.findByText("Signed in")).toBeVisible();
+    expect(connect.mock.calls[0]?.[0].aborted).toBe(true);
+    await act(async () => released.resolve(credential));
+    await act(settled);
+    expect(account).not.toHaveBeenCalled();
+    expect(bind).not.toHaveBeenCalled();
+    expect(identity.snapshot()).toEqual({ status: "ready", viewer });
+    identity.dispose();
+  },
+);
 
 it("an Open Buzz link while old Buzz's identity is still coming over starts no sign-in, so nothing links the imported key", async () => {
   const imported = deferred<string>();
@@ -9898,5 +9905,85 @@ it("a backup prompt closed while the account's key is read stays closed once the
   await act(settled);
   expect(screen.queryByRole("alertdialog")).toBeNull();
   expect(commands()).not.toContain("nsec_backup_set_choice");
+  identity.dispose();
+});
+
+it.each([
+  [
+    "Secure storage access was denied; allow access explicitly and retry",
+    "access wasn’t allowed",
+  ],
+  ["No identity from the earlier Buzz app was found", "no Buzz identity saved"],
+])(
+  "Mac lookup handles %s and retries without creating or linking",
+  async (nativeError, message) => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    const imported = vi
+      .fn()
+      .mockRejectedValueOnce(new Error(nativeError))
+      .mockResolvedValueOnce(viewer);
+    const { identity, account } = legacyLaunch(
+      Promise.resolve(false),
+      imported,
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: RETURNING }));
+    const lookup = await screen.findByRole("button", {
+      name: /^Find my Buzz identity on this Mac/,
+    });
+    expect(imported).not.toHaveBeenCalled();
+    await user.click(lookup);
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+    expect(identity.snapshot().status).toBe("missing");
+    expect(screen.getByRole("button", { name: CONNECT_ROW })).toBeEnabled();
+    expect(
+      screen.getByRole("button", { name: /^Use my private key/ }),
+    ).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: /^Try again/ }));
+    expect(await screen.findByText("Signed in")).toBeVisible();
+    expect(imported).toHaveBeenCalledTimes(2);
+    expect(account).not.toHaveBeenCalled();
+    expect(commands()).not.toContain("identity_create");
+    identity.dispose();
+  },
+);
+
+it("Mac recovery from an account's key screen rejects a different key, then imports the expected key and backs it up", async () => {
+  vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  const imported = vi
+    .fn()
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce(viewer);
+  const backUp = vi.fn(async () => {});
+  const { identity } = legacyLaunch(
+    Promise.resolve(false),
+    imported,
+    async () => credential,
+    linkedTo(viewer, [], { backUp }),
+  );
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: RETURNING }));
+  await user.click(await screen.findByRole("button", { name: CONNECT_ROW }));
+  await user.click(await screen.findByRole("button", { name: /^Saved key,/ }));
+  await user.click(
+    await screen.findByRole("button", { name: /Don’t have it/ }),
+  );
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "found a different identity",
+  );
+  expect(invoke).toHaveBeenCalledWith("identity_import_legacy", {
+    expected: viewer,
+  });
+  expect(identity.snapshot()).toEqual({ status: "missing", busy: false });
+  expect(backUp).not.toHaveBeenCalled();
+  expect(
+    screen.getByRole("button", { name: "Try another email" }),
+  ).toBeEnabled();
+  await user.click(screen.getByRole("button", { name: "Try again" }));
+  expect(
+    await screen.findByRole("heading", { name: "Connect to a community" }),
+  ).toBeVisible();
+  expect(identity.snapshot()).toEqual({ status: "ready", viewer });
+  expect(backUp).toHaveBeenCalledWith(viewer);
   identity.dispose();
 });
