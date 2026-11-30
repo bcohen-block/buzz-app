@@ -134,6 +134,7 @@ export function AgentAvatarPicker({
     selection.kind === "emoji" ? selection : lastEmoji.current;
   const { emoji, color } = emojiSelection;
   const setEmoji = (change: Partial<EmojiSelection>) => {
+    setError("");
     lastEmoji.current = { ...emojiSelection, ...change };
     onChange(lastEmoji.current);
   };
@@ -782,6 +783,7 @@ export function AgentAvatarPicker({
                               : item,
                           ),
                         );
+                        setError("");
                         setLastAvatar(avatar);
                         onChange({ kind: "gloopie", picture: avatar.url });
                       }}

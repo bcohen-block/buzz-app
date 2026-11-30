@@ -38,6 +38,16 @@ pub(crate) async fn program(path: &OsStr, heic: bool) -> PathBuf {
 fn command(executable: PathBuf, path: &OsStr) -> Command {
     let mut cmd = Command::new(executable);
     crate::host_process::remove_bundle_environment(&mut cmd);
+    for (name, _) in std::env::vars_os() {
+        if crate::host_process::is_identity_variable(&name)
+            || name
+                .to_string_lossy()
+                .to_ascii_uppercase()
+                .starts_with("GIT_CONFIG_")
+        {
+            cmd.env_remove(name);
+        }
+    }
     crate::host_process::set_host_path(&mut cmd, path);
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -115,22 +125,28 @@ async fn install_with_path(path: &OsStr, require_version8: bool, os: &str) -> Re
         ),
         _ => return Err("Automatic installation is unavailable on this device.".into()),
     };
-    let mut installer = command(crate::host_command::resolve_program(manager, path), path);
-    #[cfg(test)]
-    installer.stdout(Stdio::inherit()).stderr(Stdio::inherit());
-    let status = installer.args(args).status().await.map_err(|e| {
-        if e.kind() == std::io::ErrorKind::NotFound {
-            missing
-        } else {
-            "Buzz could not start the package manager."
-        }
-    })?;
-    let installed = encoder(path, minimum).await.map(|(_, major)| major);
-    if installed.is_some_and(|v| v >= minimum) {
-        return Ok(());
+    let mut attempts = vec![args];
+    if os == "macos" && require_version8 {
+        attempts.push(&["upgrade", "ffmpeg"]);
     }
-    if !status.success() {
-        return Err("Installation didn’t finish. Check your connection and any system approval prompt, then try again.".into());
+    for args in attempts {
+        let mut installer = command(crate::host_command::resolve_program(manager, path), path);
+        #[cfg(test)]
+        installer.stdout(Stdio::inherit()).stderr(Stdio::inherit());
+        let status = installer.args(args).status().await.map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                missing
+            } else {
+                "Buzz could not start the package manager."
+            }
+        })?;
+        let installed = encoder(path, minimum).await;
+        if installed.is_some_and(|(_, major)| major >= minimum) {
+            return Ok(());
+        }
+        if !status.success() {
+            return Err("Installation didn’t finish. Check your connection and any system approval prompt, then try again.".into());
+        }
     }
     Err("The package manager finished, but a compatible FFmpeg is still unavailable.".into())
 }
@@ -189,6 +205,18 @@ mod tests {
             program(&multiple, false).await,
             directory.path().join("ffmpeg")
         );
+        write(
+            "brew",
+            r##"#!/bin/sh
+case "$1 $2" in
+  "install ffmpeg") exit 0 ;;
+  "upgrade ffmpeg") echo '#!/bin/sh' > "$PATH/ffmpeg"; echo 'echo ffmpeg version 8.0' >> "$PATH/ffmpeg" ;;
+  *) exit 1 ;;
+esac
+"##,
+        );
+        install_with_path(path, true, "macos").await.unwrap();
+        write("ffmpeg", "#!/bin/sh\necho 'ffmpeg version 7.0'\n");
         write(
             "winget",
             r##"#!/bin/sh

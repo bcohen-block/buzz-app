@@ -662,8 +662,7 @@ fn set_environment(
         .chain(login_shell.iter().map(|(name, _)| name.clone()))
         .chain(agent_env.iter().map(|(name, _)| name.clone()))
     {
-        let text = name.to_string_lossy();
-        if text.starts_with("BUZZ_") || text.starts_with("NOSTR_") {
+        if is_identity_variable(&name) {
             command.env_remove(&name);
         }
     }
@@ -693,6 +692,11 @@ fn agent_key(
     agent_env
         .iter()
         .find(|(name, _)| name == crate::claude_key::ENV)
+}
+
+pub(crate) fn is_identity_variable(name: &OsStr) -> bool {
+    let name = name.to_string_lossy().to_ascii_uppercase();
+    name.starts_with("BUZZ_") || name.starts_with("NOSTR_")
 }
 
 pub(crate) fn remove_bundle_environment(command: &mut Command) {
