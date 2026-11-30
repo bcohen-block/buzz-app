@@ -344,7 +344,7 @@ export function useFloatingActionBar(
       const y = Math.max(0, Math.min(anchor.top + 1, window.innerHeight - 1));
       // Hit testing every scroll frame is costly. Side-by-side workspaces
       // don't overlap, so test only where another one spans the point.
-      const overlapped = [...workspaces].some((other) => {
+      const overlapped = workspaces.some((other) => {
         if (other === workspace) return false;
         const rect = other.getBoundingClientRect();
         return (
@@ -599,6 +599,7 @@ export function useFloatingActionBar(
     // hidden trigger as soon as its popup closes; coalesce only geometry work.
     const unobserveOverlays = observeOverlays(() => {
       blocked = undefined;
+      workspaces = undefined;
       updateVisibility();
       schedule();
     });

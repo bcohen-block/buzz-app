@@ -2331,7 +2331,7 @@ function ThreadMessages({
             }}
           >
             {expanded.has(row.id) && (
-              <ol ref={listRef} className={styles.threadList}>
+              <ol className={styles.threadList}>
                 {renderReplies(row.id, depth + 1)}
               </ol>
             )}
@@ -2707,7 +2707,7 @@ function ThreadMessages({
                   <p className={styles.empty}>Original message unavailable.</p>
                 )
               ) : null}
-              <ol className={styles.threadList}>
+              <ol ref={listRef} className={styles.threadList}>
                 {showOlderPageStatus && snapshot.error && (
                   <li className={styles.threadHistoryPageStatus}>
                     <p role="alert">{snapshot.error}</p>
