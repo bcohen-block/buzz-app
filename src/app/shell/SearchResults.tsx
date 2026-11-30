@@ -10,6 +10,7 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useReducer,
   useRef,
   useState,
   useSyncExternalStore,
@@ -807,8 +808,8 @@ export function SearchResults({
   const [movedFor, setMovedFor] = useState<string>();
   if (movedFor !== undefined && movedFor !== searchKey) setMovedFor(undefined);
   // The search whose relay hits stopped waiting for a rerank.
-  const [releasedFor, setReleasedFor] = useState<string>();
   const releasedRef = useRef<string>(undefined);
+  const [, release] = useReducer((count: number) => count + 1, 0);
   // Where device rows first placed Messages among the sections, by search.
   const messageStrengthRef = useRef<{
     key: string;
@@ -2106,10 +2107,7 @@ export function SearchResults({
         member: !!channel && joined(channel),
       };
     },
-    held:
-      movedFor === searchKey ||
-      releasedFor === searchKey ||
-      releasedRef.current === searchKey,
+    held: movedFor === searchKey || releasedRef.current === searchKey,
   });
   // Under device rows, the relay's join once, already reranked. A rerank
   // that runs past RERANK_WAIT lets them in as they came and is dropped.
@@ -2120,7 +2118,6 @@ export function SearchResults({
   );
   const deviceShown = rerank.messages.filter(({ id }) => deviceIds.has(id));
   const joining =
-    releasedFor !== searchKey &&
     releasedRef.current !== searchKey &&
     deviceShown.length > 0 &&
     deviceShown.length < rerank.messages.length;
@@ -2130,7 +2127,10 @@ export function SearchResults({
   });
   useEffect(() => {
     if (!waiting) return;
-    const timer = setTimeout(() => setReleasedFor(searchKey), RERANK_WAIT);
+    const timer = setTimeout(() => {
+      releasedRef.current = searchKey;
+      release();
+    }, RERANK_WAIT);
     return () => clearTimeout(timer);
   }, [waiting, searchKey]);
   const shownHits = waiting ? deviceShown : rerank.messages;
