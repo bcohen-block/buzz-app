@@ -3963,8 +3963,19 @@ it("updates the region draft breadcrumb from the chosen workspace and original c
       name: "Solo › other › Renamed parent › New subtask",
     }),
   ).toBeVisible();
+  await user.click(
+    screen.getByRole("button", { name: "Chat settings and draft location" }),
+  );
+  const settings = await screen.findByRole("dialog");
+  expect(
+    within(settings).getByText("Solo › other › Renamed parent › New subtask"),
+  ).toBeVisible();
   enabled = false;
   act(() => regionNavigation.set({ source, binding: regionBinding }));
+  expect(
+    within(settings).queryByText("Solo › other › Renamed parent › New subtask"),
+  ).not.toBeInTheDocument();
+  await user.click(within(settings).getByRole("button", { name: "Cancel" }));
   expect(screen.getByRole("heading", { name: "New chat" })).toBeVisible();
   expect(screen.getByRole("textbox")).toHaveTextContent("Keep this brief");
 });

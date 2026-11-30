@@ -180,6 +180,7 @@ Other grants (`mcp`, `managedFiles`, `publicImages`, `publicPages`, `agentHooks`
 It is a pure, optional callback. See [the region contract](../src/features/channel-navigation/solo-navigation-contract.ts)
 for inputs and label bounds. Empty output keeps “New chat”; failed or invalid
 output also shows a notice. Labels grant no destination or parent authority.
+The full path is readable in Chat settings, including when the title is clipped.
 Channel panels can use `panels.useTabTitle`.
 
 ## Common mistakes

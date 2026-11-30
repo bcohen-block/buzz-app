@@ -37,17 +37,16 @@ export function SoloDraftView({
   );
 }
 
-/** A broken optional title must not take away the standard composer or settings. */
-export function SoloDraftHeader({
-  owner,
-  input,
-  actions,
-}: {
-  owner: { source: SoloRegionSource; binding: SoloRegionBinding } | undefined;
-  input: SoloDraftStart;
-  actions: ReactNode;
-}) {
-  let title = "New chat";
+/** Read once so the title and full location always describe the same draft. */
+export function readSoloDraftHeader(
+  owner: { source: SoloRegionSource; binding: SoloRegionBinding } | undefined,
+  input: SoloDraftStart,
+): {
+  title: string;
+  location: string | undefined;
+  failed: boolean;
+} {
+  let location: string | undefined;
   let failed = false;
   try {
     const path = owner?.source.draftHeader?.(owner.binding, input);
@@ -61,15 +60,26 @@ export function SoloDraftHeader({
         )
       )
         throw new Error("Invalid draft header labels");
-      if (path.length) title = path.join(" › ");
+      if (path.length) location = path.join(" › ");
     }
   } catch {
     failed = true;
   }
+  return { title: location ?? "New chat", location, failed };
+}
+
+/** A broken optional title must not take away the standard composer or settings. */
+export function SoloDraftHeader({
+  header,
+  actions,
+}: {
+  header: ReturnType<typeof readSoloDraftHeader>;
+  actions: ReactNode;
+}) {
   return (
     <>
-      <SoloTitle channel={{ name: title }}>{actions}</SoloTitle>
-      {failed && (
+      <SoloTitle channel={{ name: header.title }}>{actions}</SoloTitle>
+      {header.failed && (
         <p role="alert">This plugin’s draft location is unavailable.</p>
       )}
     </>
