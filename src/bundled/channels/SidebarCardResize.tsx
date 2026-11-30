@@ -256,37 +256,85 @@ export function SidebarCardResize({
             // grip stays hit-testable, so a double-click still lands on it.
             const surface = rows.closest("nav") ?? rows;
             const grip = event.currentTarget;
+            const startScroll = surface.scrollTop;
+            // Blank space the list already holds at its end from an earlier
+            // drag; shrinking adds to it, so the nav above never slides down.
+            keepHoldEnd(surface);
+            const held = holdEnd(surface);
+            let pointerY = startY;
+            // How far the list has auto-scrolled under the pointer.
+            let carried = 0;
             let next = start;
             let frame: number | undefined;
+            // Near or past the list's bottom edge, the edge keeps moving and
+            // the list scrolls with it, faster the further in, so the grip
+            // stays under the pointer; near the top, the same upward. The
+            // pace eases in and out instead of jumping, and moves the edge
+            // and the scroll by the same whole device pixels, so the rows
+            // glide rather than shudder.
+            let velocity = 0;
+            let last: number | undefined;
+            let exact = 0;
+            const tick = (now: number) => {
+              frame = undefined;
+              const elapsed = Math.min(0.05, (now - (last ?? now)) / 1000);
+              last = now;
+              const wanted = edgeSpeed(surface, pointerY);
+              velocity += (wanted - velocity) * (1 - Math.exp(-elapsed / ease));
+              const room =
+                velocity > 0
+                  ? next < max
+                  : velocity < 0 && next > min && startScroll + carried > 0;
+              const moving = room && Math.abs(velocity) > settleSpeed;
+              if (moving) {
+                exact += velocity * elapsed;
+                const pixel = window.devicePixelRatio || 1;
+                carried = Math.round(exact * pixel) / pixel;
+              } else velocity = 0;
+              next = Math.min(
+                max,
+                Math.max(min, start + pointerY - startY + carried),
+              );
+              rows.style.maxHeight = `${next}px`;
+              setHoldEnd(surface, held + Math.max(0, start - next));
+              if (!moving && wanted === 0) {
+                last = undefined;
+                return;
+              }
+              surface.scrollTop = startScroll + carried;
+              frame = requestAnimationFrame(tick);
+            };
             // Preview on the element; the saved size changes on release.
             const move = (event: PointerEvent) => {
               if (event.pointerId !== pointerId) return;
               event.preventDefault();
-              next = Math.min(
-                max,
-                Math.max(min, start + event.clientY - startY),
-              );
-              frame ??= requestAnimationFrame(() => {
-                frame = undefined;
-                rows.style.maxHeight = `${next}px`;
-              });
+              pointerY = event.clientY;
+              frame ??= requestAnimationFrame(tick);
             };
             const finish = (event: Event) => {
               if ("pointerId" in event && event.pointerId !== pointerId) return;
-              stop.current?.();
               // Released, the list glides onto the nearest whole row. Dragged
               // to the bottom, it keeps showing every row as new ones arrive.
               // A click without a drag (half of a double-click) changes nothing.
-              if (event.type !== "pointerup" || next === start)
-                return apply(rows, size);
+              const settles = event.type === "pointerup" && next !== start;
               const ends = stops(rows);
-              const target = through(ends, nearest(ends, next));
+              const end = settles ? nearest(ends, next) : start;
+              // Hold room for the glide too, so settling upward doesn't slide
+              // the nav down either.
+              setHoldEnd(
+                surface,
+                held + Math.max(0, start - Math.min(next, end)),
+              );
+              stop.current?.();
+              if (!settles) return apply(rows, size);
+              const target = through(ends, end);
               if (target === size) apply(rows, size);
               else onResize(target);
             };
             stop.current = () => {
               stop.current = undefined;
               if (frame !== undefined) cancelAnimationFrame(frame);
+              releaseHoldEnd(surface);
               window.removeEventListener("pointermove", move);
               window.removeEventListener("pointerup", finish);
               window.removeEventListener("pointercancel", finish);
@@ -371,6 +419,82 @@ function unpin(list: HTMLElement) {
   pinned?.removeAttribute("data-card-pinned");
   return !!pinned;
 }
+
+/** The blank space a resize holds at the end of the sidebar's list. */
+function holdEnd(surface: HTMLElement) {
+  return parseFloat(surface.style.getPropertyValue(holdProperty)) || 0;
+}
+
+function setHoldEnd(surface: HTMLElement, height: number) {
+  if (height > 0) surface.style.setProperty(holdProperty, `${height}px`);
+  else surface.style.removeProperty(holdProperty);
+}
+
+const holdProperty = "--sidebar-hold-end";
+const releasing = new WeakMap<HTMLElement, () => void>();
+
+/** Stop letting go of the held space, while a drag needs it. */
+function keepHoldEnd(surface: HTMLElement) {
+  releasing.get(surface)?.();
+}
+
+/**
+ * Let go of the held space only as it leaves view: as the list scrolls up, and
+ * once the card has settled. The list never gets shorter than what shows, so
+ * nothing on screen moves.
+ */
+function releaseHoldEnd(surface: HTMLElement) {
+  keepHoldEnd(surface);
+  const trim = () => {
+    const hold = holdEnd(surface);
+    const needed = Math.ceil(
+      surface.scrollTop + surface.clientHeight - (surface.scrollHeight - hold),
+    );
+    setHoldEnd(surface, Math.min(hold, Math.max(0, needed)));
+    if (hold === 0 || needed <= 0) done();
+  };
+  // Only the card's glide onto its row, not a hover fading nearby.
+  const settled = (event: TransitionEvent) => {
+    if (event.propertyName === "max-height") trim();
+  };
+  // A settle that changes nothing has no transition to wait for.
+  const timer = window.setTimeout(trim, settleTime);
+  const done = () => {
+    window.clearTimeout(timer);
+    surface.removeEventListener("scroll", trim);
+    surface.removeEventListener("transitionend", settled);
+    releasing.delete(surface);
+  };
+  surface.addEventListener("scroll", trim, { passive: true });
+  surface.addEventListener("transitionend", settled);
+  releasing.set(surface, done);
+}
+
+/** Longer than a card's glide onto its row. */
+const settleTime = 400;
+
+/**
+ * How far to auto-scroll the list this frame for a pointer at `y`: down near
+ * its bottom edge, up near its top, faster the deeper in, and fastest past it.
+ */
+function edgeSpeed(surface: HTMLElement, y: number) {
+  const { top, bottom } = surface.getBoundingClientRect();
+  const depth =
+    y > bottom - edgeZone
+      ? y - (bottom - edgeZone)
+      : y < top + edgeZone
+        ? y - (top + edgeZone)
+        : 0;
+  return Math.max(-2, Math.min(2, depth / edgeZone)) * edgePace;
+}
+
+/** The band inside the list's edges that auto-scrolls, its pace a band deep
+ * (pixels a second), how long the pace takes to ease (seconds), and below
+ * what pace it rests. */
+const edgeZone = 48;
+const edgePace = 400;
+const ease = 0.12;
+const settleSpeed = 4;
 
 function setMaxHeight(list: HTMLElement, value: string) {
   if (list.style.maxHeight !== value) list.style.maxHeight = value;

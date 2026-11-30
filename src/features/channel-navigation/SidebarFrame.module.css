@@ -13,6 +13,9 @@
   --sidebar-padding: var(--space-2);
   --sidebar-padding-inline: var(--space-1h);
   --sidebar-padding-end: var(--sidebar-padding-inline);
+  /* Blank space a resize holds at the list's end, so shrinking a card never
+     clamps the scroll position (see SidebarCardResize). */
+  --sidebar-hold-end: 0px;
   --channel-row-radius: var(--radius-control);
   --sidenav-emoji-size: 0.8125rem;
   padding-inline: var(--sidebar-padding-inline) var(--sidebar-padding-end);
@@ -68,7 +71,8 @@
   /* Paint positioned rows with the scrolled contents; otherwise WebKit gives
      each row a proxy layer that lags behind fast scrolls. */
   isolation: isolate;
-  padding-block: var(--sidebar-padding);
+  padding-block: var(--sidebar-padding)
+    calc(var(--sidebar-padding) + var(--sidebar-hold-end));
   scrollbar-gutter: stable;
   scrollbar-width: thin;
   scrollbar-color: transparent transparent;
