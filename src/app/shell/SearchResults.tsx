@@ -1898,11 +1898,11 @@ export function SearchResults({
   // People match by username and verified full name too, so the group grades
   // by the best match among its shown rows, not the label of its first row: a
   // person's own match, or a DM's match on its name. A name that starts with
-  // the text, a later word, or else part of a name.
+  // the text, a later word or the words in any order, or else part of a name.
   const personTier = (rank: number) =>
     rank <= MatchRank.prefix
       ? rank
-      : rank <= 3
+      : rank <= 4
         ? MatchRank.wordStart
         : MatchRank.substring;
   const shownPeople = [

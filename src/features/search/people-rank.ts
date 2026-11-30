@@ -59,7 +59,8 @@ function personMatch(
  * them. `score` is the same order without the band, on the scale channel and
  * page rows use, so a caller can place the whole group among other groups.
  * `rank` is the match alone: 0 equal, 1 a shown name starts with the text,
- * 2–3 a later word, 4 and up a hidden name only.
+ * 2–3 a later word, 4 the words of a shown name in any order, 5 and up a
+ * hidden name only.
  */
 export function rankPeople<T extends PersonCandidate>(
   people: readonly T[],
