@@ -1,6 +1,6 @@
 // biome-ignore-all lint/a11y/noNoninteractiveTabindex: The history region must support keyboard scrolling.
 import { AgentConnectionSetup } from "../agents/AgentConnectionSetup";
-import { useComposerScope } from "./composer-overlay";
+import { detailsSheetOverlap, useComposerScope } from "./composer-overlay";
 import { TypingIndicator, useLiveConversationAgents } from "./TypingIndicator";
 import { ActivityGroupPreview } from "./ActivityGroupPreview";
 import { RelayedRunPreview } from "./RelayedRunPreview";
@@ -194,6 +194,23 @@ function contentInset(row: Element) {
     item: content - (row.closest("li") ?? row).getBoundingClientRect().top,
   };
 }
+function sheetScrollRoom(element: HTMLElement) {
+  return (
+    Number.parseFloat(element.style.getPropertyValue(detailsSheetOverlap)) || 0
+  );
+}
+
+/** The offset for following the latest message before the sheet's extra room. */
+function latestScrollTop(
+  element: HTMLElement,
+  viewport = element.clientHeight,
+) {
+  return Math.max(
+    0,
+    element.scrollHeight - viewport - sheetScrollRoom(element),
+  );
+}
+
 function positionAt(
   element: HTMLElement,
   restoredAnchor?: string,
@@ -223,8 +240,7 @@ function positionAt(
     }) ??
     mounted.find((row) => row.getBoundingClientRect().bottom > top);
   return {
-    bottom:
-      element.scrollHeight - element.clientHeight - element.scrollTop < 80,
+    bottom: latestScrollTop(element) - element.scrollTop < 80,
     ...(row?.dataset.messageId
       ? {
           anchor: {
@@ -984,7 +1000,7 @@ function Timeline({
     const observer = new ResizeObserver(() => {
       if (settled.current && follow.current) {
         layoutCorrection.current = true;
-        element.scrollTop = element.scrollHeight;
+        element.scrollTop = latestScrollTop(element);
       }
     });
     observer.observe(tail);
@@ -1151,7 +1167,15 @@ function Timeline({
         position.bottom = true;
       // Restoration can scroll before Virtua measures rows beneath the anchor,
       // briefly reaching the estimated bottom. Only reader input may follow.
-      if (restoredAnchor.current || detached.current) position.bottom = false;
+      // Scrolling into the sheet's extra room is a reading position. Keep it
+      // through row updates instead of snapping back behind the sheet.
+      if (
+        restoredAnchor.current ||
+        detached.current ||
+        (sheetScrollRoom(element) &&
+          element.scrollTop > latestScrollTop(element) + 1)
+      )
+        position.bottom = false;
       if (pendingRestore.current !== intent.current)
         savedPosition.current = position;
       follow.current = position.bottom;
@@ -1165,8 +1189,7 @@ function Timeline({
     [rows],
   );
   const updateJumpToLatest = useCallback((element: HTMLElement) => {
-    const bottom =
-      element.scrollHeight - element.clientHeight - element.scrollTop < 80;
+    const bottom = latestScrollTop(element) - element.scrollTop < 80;
     setShowJumpToLatest(!bottom);
     if (bottom) setNewMessageCount(0);
   }, []);
@@ -1805,9 +1828,9 @@ function Timeline({
         follow.current &&
         settled.current &&
         next.height < measuredSize.height &&
-        element.scrollHeight - measuredSize.height - element.scrollTop < 2
+        latestScrollTop(element, measuredSize.height) - element.scrollTop < 2
       )
-        element.scrollTop = element.scrollHeight;
+        element.scrollTop = latestScrollTop(element);
       measuredSize = next;
       settled.current = false;
       setSize(next);
@@ -2234,10 +2257,7 @@ function Timeline({
       element.clientHeight,
       element.scrollHeight / Math.max(1, window.rows.length),
     );
-    if (
-      element.scrollHeight - element.clientHeight - element.scrollTop <
-      distance
-    )
+    if (latestScrollTop(element) - element.scrollTop < distance)
       queries.channels.loadNewer?.(channelId);
   };
   // A settled reader at the bottom reads verified history ahead in full
@@ -2278,7 +2298,7 @@ function Timeline({
       window.historyLimited ||
       window.loadingOlder ||
       window.error ||
-      element.scrollHeight - element.clientHeight - element.scrollTop >= 80
+      latestScrollTop(element) - element.scrollTop >= 80
     )
       return;
     const { distance, rows } = historyAhead(

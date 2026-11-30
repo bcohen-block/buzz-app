@@ -1,6 +1,13 @@
 import { test, expect } from "./fixture.mjs";
 import { hoverMessage } from "./message-actions.mjs";
-import { clickRow, open, settle } from "./timeline.mjs";
+import {
+  anchor,
+  clickRow,
+  end,
+  expectAnchor,
+  open,
+  settle,
+} from "./timeline.mjs";
 
 // Browser-only: the inline thread and details are dialogs on the conversation
 // visit. Only real history events, layout around a composer and the composer's
@@ -37,6 +44,8 @@ const threadTab = (page, root) =>
 const reply = (scope) =>
   scope.getByRole("textbox", { name: "Reply to thread", exact: true });
 const side = (page) => page.locator("[data-panel-workspace]");
+const history = (page) =>
+  page.getByRole("region", { name: "Channel message history" });
 const filler = "More of it follows here. ".repeat(30);
 /** A peer's details message: in `root`'s thread, or the channel's own. */
 const details = (app, text, root) =>
@@ -158,6 +167,17 @@ test.describe("Inline", () => {
     await expect(sheet(page).getByText("Unread reply 0")).toBeVisible();
     await expect(reply(sheet(page))).toBeFocused();
     await expect(threadTab(page, root)).toHaveCount(0);
+    await settle(page);
+    const before = await anchor(page);
+    const historyBox = await history(page).boundingBox();
+    const sheetBox = await sheet(page).boundingBox();
+    await page.mouse.move(
+      historyBox.x + historyBox.width / 2,
+      (historyBox.y + sheetBox.y) / 2,
+    );
+    await page.mouse.wheel(0, -160);
+    await settle(page);
+    await expectAnchor(page, before);
     // Back closes the dialog and stays in the channel; Forward reopens it.
     await page.goBack();
     await expect(sheet(page)).toHaveCount(0);
@@ -364,17 +384,40 @@ test.describe("Inline", () => {
     ).toBe("none");
   });
 
-  test("details in the conversation read over its composer", async ({
+  test("details keep the conversation in place on open and let the latest message scroll above the sheet", async ({
     page,
     app,
   }) => {
     await open(page, app);
     details(app, "Channel findings");
     const timeline = page.locator("[data-channel-timeline]");
-    await showMore(timeline, "Channel findings").click();
+    const latest = timeline
+      .locator("[data-message-id]")
+      .filter({ hasText: "Channel findings" });
+    const opener = showMore(timeline, "Channel findings");
+    await expect(opener).toBeInViewport();
+    await end(page);
+    const before = await anchor(page);
+    await clickRow(page, opener);
     const reader = detailsSheet(page);
     await expect(reader).toBeVisible();
     await expect(reader).toBeFocused();
+    await settle(page);
+    await expectAnchor(page, before);
+    const historyBox = await history(page).boundingBox();
+    const readerBox = await reader.boundingBox();
+    const latestBottom = async () => {
+      const box = await latest.boundingBox();
+      return box.y + box.height;
+    };
+    expect(await latestBottom()).toBeGreaterThan(readerBox.y);
+    const exposedY = (historyBox.y + readerBox.y) / 2;
+    await page.mouse.move(historyBox.x + historyBox.width / 2, exposedY);
+    await page.mouse.wheel(0, historyBox.height);
+    await expect.poll(latestBottom).toBeLessThanOrEqual(readerBox.y);
+    await settle(page);
+    await expect(reader).toBeVisible();
+    expect(await latestBottom()).toBeLessThanOrEqual(readerBox.y);
     // The composer stays usable above the reader.
     const composer = page.getByRole("textbox", { name: "Message #Alpha" });
     await composer.click();
@@ -382,13 +425,21 @@ test.describe("Inline", () => {
     await expect(reader).toBeVisible();
     await page.goBack();
     await expect(reader).toHaveCount(0);
+    await settle(page);
+    await expectAnchor(page, before);
     await page.goForward();
     await expect(detailsSheet(page)).toBeVisible();
     await page.reload();
-    await expect(detailsSheet(page)).toBeVisible();
-    await detailsSheet(page).focus();
-    await page.keyboard.press("Escape");
-    await expect(detailsSheet(page)).toHaveCount(0);
+    await expect(reader).toBeVisible();
+    await settle(page);
+    const reloadedHistory = await history(page).boundingBox();
+    const reloadedReader = await reader.boundingBox();
+    // The gutter of the exposed history still dismisses the sheet.
+    await page.mouse.click(
+      (reloadedHistory.x + reloadedReader.x) / 2,
+      (reloadedHistory.y + reloadedReader.y) / 2,
+    );
+    await expect(reader).toHaveCount(0);
     await page.goForward();
     await expect(detailsSheet(page)).toHaveCount(0);
   });

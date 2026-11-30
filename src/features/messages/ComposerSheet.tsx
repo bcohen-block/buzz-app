@@ -18,7 +18,10 @@ import { DialogBarMaterial } from "../../shared/design-system/ui/DialogBarMateri
 import { IconButton } from "../../shared/design-system/ui/IconButton";
 import { TypingDots } from "../../shared/design-system/ui/TypingDots";
 import { useFinalFocusUnlessMoved } from "../../shared/design-system/ui/finalFocus";
-import type { ComposerOverlayHost } from "./composer-overlay";
+import {
+  detailsSheetOverlap,
+  type ComposerOverlayHost,
+} from "./composer-overlay";
 import {
   type InlineThreadIntroStep,
   IntroSpotlight,
@@ -580,27 +583,34 @@ function SheetHeader({
 }
 
 /** The dialog every sheet is: non-modal, so the rest of the app stays
- * interactive; an outside press dismisses it only on a scrim around it,
- * moving focus never does, and Escape leaves it to a modal over it, such as
- * media. Once closed, focus returns to what opened it. */
+ * interactive. Moving focus keeps it open, and Escape leaves it to a modal
+ * over it, such as media. Once closed, focus returns to what opened it. */
 const behindModal = (sheet: HTMLElement | null) => {
   const modal = !!sheet && activeModal(sheet.ownerDocument);
   return !!modal && !modal.contains(sheet);
 };
 
-/** A press on the sheet's own scrim, or on the scrim of a sheet it is drawn
- * in: a sheet over another dims only that sheet, so the view around a stack
- * is the scrim of the sheet at the bottom. A scrim's parent is its sheet's
- * portal, which holds that sheet and every sheet drawn in it, and no sheet
- * of another pane. Only the top sheet of a stack is offered the press. */
-const pressedScrim = (
+/** A scrim can dismiss the sheet or a sheet stacked above it. When the scrim
+ * lets input reach the history, a press in its blank space also dismisses. */
+function pressedAroundSheet(
   target: EventTarget | null | undefined,
   popup: HTMLElement | null,
-) =>
-  target instanceof Element &&
-  target.hasAttribute("data-sheet-scrim") &&
-  !!popup &&
-  !!target.parentElement?.contains(popup);
+  scrollBehind: boolean,
+) {
+  if (!(target instanceof Element) || !popup) return false;
+  if (target.hasAttribute("data-sheet-scrim"))
+    return !!target.parentElement?.contains(popup);
+  if (!scrollBehind) return false;
+  const pane = popup.closest("[data-overlay-boundary]");
+  const row = target.closest("[data-message-id]");
+  return (
+    !!pane &&
+    target.closest("[data-overlay-boundary]") === pane &&
+    !!target.closest("[data-message-scroller]") &&
+    (!row || row === target) &&
+    !target.closest("[data-details-sheet-surface], button, a, [role=button]")
+  );
+}
 
 function SheetRoot({
   open,
@@ -608,6 +618,7 @@ function SheetRoot({
   onClosed,
   finalFocus,
   popup,
+  scrollBehind,
   children,
 }: {
   open: boolean;
@@ -615,6 +626,7 @@ function SheetRoot({
   onClosed(): void;
   finalFocus?: RefObject<HTMLElement | null> | undefined;
   popup: RefObject<HTMLElement | null>;
+  scrollBehind: boolean;
   children: ReactNode;
 }) {
   return (
@@ -626,7 +638,11 @@ function SheetRoot({
           !next &&
           (details.reason === "focus-out" ||
             (details.reason === "outside-press" &&
-              !pressedScrim(details.event?.target, popup.current)) ||
+              !pressedAroundSheet(
+                details.event?.target,
+                popup.current,
+                scrollBehind,
+              )) ||
             (details.reason === "escape-key" && behindModal(popup.current)))
         ) {
           details.cancel();
@@ -665,6 +681,7 @@ export function ComposerSheet({
   readerKey,
   openingTrigger,
   readerOnly = false,
+  scrollBehind = false,
   tall = false,
   onClosed,
   onMoveToTab,
@@ -697,6 +714,8 @@ export function ComposerSheet({
   /** A panel: it takes the full height and covers the composer, which it
    * leaves untouched underneath. */
   readerOnly?: boolean;
+  /** The exposed conversation history can be scrolled with this sheet open. */
+  scrollBehind?: boolean;
   /** A layer sits over it: it grows to fit that layer and its covered header
    * is inert, then settles back to its content after. */
   tall?: boolean;
@@ -719,6 +738,7 @@ export function ComposerSheet({
   const style = useDockGeometry(dock, mounted);
   useCoveredComposer(composer, mounted, containsComposer, readerOnly);
   useHeldPane(dock, mounted);
+  useDetailsScrollRoom(surface, dock, mounted && scrollBehind);
   useComposerHandoff(surface, composer, open, containsComposer && !quick);
   const handoff = useQuickHandoff(
     surface,
@@ -757,6 +777,7 @@ export function ComposerSheet({
       }}
       finalFocus={finalFocus}
       popup={popup}
+      scrollBehind={scrollBehind}
     >
       <BaseDialog.Portal
         container={dock}
@@ -768,6 +789,7 @@ export function ComposerSheet({
           className={styles.scrim}
           style={style.scrim}
           data-sheet-scrim=""
+          data-scroll-behind={scrollBehind || undefined}
         />
         <SheetClip quick={!!quick}>
           <BaseDialog.Popup
@@ -896,6 +918,56 @@ function useHeldPane(dock: HTMLElement, mounted: boolean) {
       delete pane.dataset.holdsSheet;
     };
   }, [dock, mounted]);
+}
+
+/** Reserve room after the last message equal to the history the sheet covers. */
+function useDetailsScrollRoom(
+  sheet: HTMLElement | null,
+  dock: HTMLElement,
+  enabled: boolean,
+) {
+  useLayoutEffect(() => {
+    const pane = dock.parentElement;
+    if (!enabled || !sheet || !pane) return;
+    const findHistory = () =>
+      pane.querySelector<HTMLElement>("[data-channel-timeline]");
+    let history = findHistory();
+    const measure = () => {
+      if (!history) return;
+      const viewport = history.getBoundingClientRect();
+      const overlap = Math.min(
+        viewport.height,
+        Math.max(0, viewport.bottom - sheet.getBoundingClientRect().top),
+      );
+      history.style.setProperty(detailsSheetOverlap, `${Math.ceil(overlap)}px`);
+    };
+    const resize =
+      typeof ResizeObserver === "undefined"
+        ? undefined
+        : new ResizeObserver(measure);
+    resize?.observe(sheet, { box: "border-box" });
+    const observeHistory = () => {
+      if (!history) return;
+      resize?.observe(history, { box: "border-box" });
+      measure();
+    };
+    // A restored sheet may reach its message before the timeline is ready.
+    const pending = history
+      ? undefined
+      : new MutationObserver(() => {
+          history = findHistory();
+          if (!history) return;
+          pending?.disconnect();
+          observeHistory();
+        });
+    pending?.observe(pane, { childList: true, subtree: true });
+    observeHistory();
+    return () => {
+      pending?.disconnect();
+      resize?.disconnect();
+      history?.style.removeProperty(detailsSheetOverlap);
+    };
+  }, [sheet, dock, enabled]);
 }
 
 /** The view's own composer stays usable under a details reader; a sheet's
