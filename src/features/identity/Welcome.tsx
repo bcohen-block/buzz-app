@@ -1116,6 +1116,7 @@ export function Welcome({
               description="The account you signed in to uses another identity. Choose which one to use here."
               onClose={switchAccount}
               initialFocus={keepIdentity}
+              width="onboarding"
               actions={
                 <>
                   <Button ref={keepIdentity} onClick={switchAccount}>
