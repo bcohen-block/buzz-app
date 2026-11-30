@@ -1854,14 +1854,14 @@ it("names the owner on the access controls of someone else's shared chat", async
   const f = fixture({ placed: false, ownedBy: person, people: [person] });
   f.mountWithSidebar();
   const user = userEvent.setup();
-  // The header names the owner; the sidebar mark retains the owner avatar.
+  // The header names the owner; the sidebar row shows only the Shared mark.
   const header = await screen.findByRole("button", {
     name: "Share access to Planning, Teammate’s chat",
   });
   expect(header).toHaveTextContent("Planning");
   expect(header).toHaveAttribute("title", "Teammate’s chat");
-  const mark = screen.getByRole("button", { name: "Teammate’s chat" });
-  expect(mark).toHaveTextContent("T");
+  const mark = screen.getByRole("button", { name: "Shared" });
+  expect(mark.querySelector(".buzz-avatar")).toBeNull();
   await user.click(mark);
   expect(
     await screen.findByRole("dialog", { name: /Share access/ }),
