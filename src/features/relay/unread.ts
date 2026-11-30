@@ -174,6 +174,10 @@ export type ReadingHandle = Readonly<{
   /** Bottom dwell through verified evidence; channel catch-up reads the
    * timeline's mentions and broadcasts by message, never other replies. */
   catchUp(messageId: string, rootId?: string): Promise<void>;
+  /** Reads a thread through the replies read without a gap, given oldest
+   * first from its read time with none missing. A reply read on its own,
+   * past an unread one, does not count. */
+  readSpan(rootId: string, ids: readonly string[]): Promise<void>;
   dispose(): void;
 }>;
 export interface UnreadCapability {
@@ -226,6 +230,11 @@ export interface UnreadCapability {
    * floor. Individual reply marks do not count: they say nothing of older
    * replies. */
   threadReadThrough(channelId: string, rootId: string): number;
+  /** Where a reader left the thread: the time it is read through, which a
+   * visit that left before the end advances to its first unread reply (see
+   * `readSpan`). 0 for a thread never visited, and undefined while read state
+   * is unavailable or still loading. */
+  threadVisited(channelId: string, rootId: string): number | undefined;
   /** Saves an explicit choice; resolves once it is saved and rejects,
    * unchanged, if not. Wakes `subscribeSync` listeners. */
   follow(channelId: string, rootId: string, following: boolean): Promise<void>;
@@ -3150,6 +3159,20 @@ export function createUnread({
         reads.floor(),
       );
     },
+    threadVisited(channelId, rootId) {
+      if (closed || !allowed(channelId)) return undefined;
+      // Until read state loads, a thread read before looks never read.
+      const sync = reads.snapshot();
+      if (sync.capability === "unsupported" || sync.status === "loading")
+        return undefined;
+      const { frontiers } = reads.state();
+      const visited = Math.max(
+        frontiers[`thread:${rootId}`] ?? -1,
+        frontiers[`thread-activity:${rootId}`] ?? -1,
+      );
+      if (visited < 0) return 0;
+      return Math.max(visited, capability.threadReadThrough(channelId, rootId));
+    },
     following(channelId, rootId) {
       if (closed || !allowed(channelId)) return false;
       const id = rootId.toLowerCase();
@@ -3370,6 +3393,38 @@ export function createUnread({
               endManual,
               endManual ? [channelId] : undefined,
             );
+        },
+        async readSpan(rootId: string, ids: readonly string[]) {
+          if (!valid() || isDm(channelId)) return;
+          const target = { kind: "thread" as const, channelId, rootId };
+          const key = `thread:${rootId}`;
+          const through = capability.threadReadThrough(channelId, rootId);
+          // Everything before the first unread reply's second is read. Its
+          // second may hold read replies too, but a time alone cannot keep
+          // them while leaving the unread one out.
+          let cut: number | undefined;
+          for (const id of ids) {
+            let event: RelayEvent;
+            try {
+              event = requireMessage(target, id);
+            } catch {
+              break;
+            }
+            if (event.created_at <= through) continue;
+            const attention = capability.attention(channelId, id);
+            if (attention.unread || attention.forced) {
+              if (cut !== undefined) cut = event.created_at - 1;
+              break;
+            }
+            cut = event.created_at - 1;
+          }
+          if (cut === undefined || cut <= through) return;
+          await reads.read(
+            key,
+            cut,
+            (journal) =>
+              valid(journal) && manual(key, journal) <= manualRevision,
+          );
         },
         async observe(ids: readonly string[]) {
           if (!valid() || ids.length > 128) return;

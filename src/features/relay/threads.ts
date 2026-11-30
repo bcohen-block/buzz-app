@@ -32,6 +32,18 @@ const STRICT_WINDOW_KINDS = [9, 40002];
 const inChannel = (event: EventData, channelId: string) =>
   event.tags.some(([name, value]) => name === "h" && value === channelId);
 /** Relay thread-cursor order (seconds, id); rendered order is `compareMessages`. */
+/** A row a window read on from `cursor` returns: past it in page order. */
+const pastCursor = (
+  direction: "older" | "newer",
+  cursor: ThreadCursor | undefined,
+  event: ThreadCursor,
+) =>
+  !cursor ||
+  (direction === "newer"
+    ? event.created_at > cursor.created_at ||
+      (event.created_at === cursor.created_at && event.id < cursor.id)
+    : event.created_at < cursor.created_at ||
+      (event.created_at === cursor.created_at && event.id > cursor.id));
 const compare = (a: ThreadCursor, b: ThreadCursor) =>
   a.created_at - b.created_at || a.id.localeCompare(b.id);
 
@@ -46,7 +58,12 @@ export type ThreadSnapshot = Readonly<{
   /** Older pages are demand-loaded; forward is the legacy bounded walk. */
   direction?: "older" | "forward";
   /** The in-flight or failed read, distinct from the traversal direction. */
-  readKind?: "older" | "refresh" | undefined;
+  readKind?: "older" | "newer" | "refresh" | undefined;
+  /** A view opened oldest first has newer replies still to read. */
+  canLoadNewer?: boolean | undefined;
+  /** Where a view opened oldest first: it holds every reply after this time
+   * up to its newest page. */
+  opened?: number | undefined;
   /** Exact navigation target, folded independently of bounded thread traversal. */
   target?: ChannelMessage | undefined;
   targetStatus?: "loading" | "ready" | "unavailable" | "error" | undefined;
@@ -107,6 +124,10 @@ export type ThreadView = {
   /** Reads older replies; with `through`, keeps paging in this one read until
    * a reply at or before the time it returns is loaded. */
   loadMore(through?: () => number): Promise<void>;
+  /** Reads the next newer page of a view opened oldest first. */
+  loadNewer(): Promise<void>;
+  /** Reads a view opened oldest first again from its newest reply. */
+  latest(): Promise<void>;
   /** Change exact selection only when verified ancestry belongs to this thread. */
   retarget(messageId: string, signal: AbortSignal): Promise<ThreadRetarget>;
   dispose(): void;
@@ -150,6 +171,7 @@ export function createThreadView({
   now = Date.now,
   recover,
   maxEvents = MAX_EVENTS,
+  from,
 }: {
   channelId: string;
   messageId: string;
@@ -193,18 +215,33 @@ export function createThreadView({
    * Called when `recovery()` may have changed. */
   recover?: (() => void) | undefined;
   maxEvents?: number | undefined;
+  /** Opens oldest first at the replies after this time, 0 for the first
+   * reply. A relay without newer windows, or no reply after it, opens at the
+   * newest reply instead. */
+  from?: number | undefined;
 }) {
   // Only a view with `recover` is a session recovery source. The existing
   // selection/page controllers still own cancellation and stale-result fencing.
-  const retrying = (source: RelayReader): RelayReader => ({
+  const retrying = (
+    source: RelayReader,
+    retryable = isRetryableRead,
+  ): RelayReader => ({
     read: (filters, settings) =>
       retryRead(
         (signal) => source.read(filters, { priority, ...settings, signal }),
         settings?.signal ?? new AbortController().signal,
-        (error) => canRefresh() && isRetryableRead(error),
+        (error) => canRefresh() && retryable(error),
       ),
   });
   const reader = retrying(sourceReader);
+  // A relay without newer windows rejects them; the view opens at the newest
+  // reply at once rather than after retrying.
+  const newerReader = retrying(
+    sourceReader,
+    (error) =>
+      isRetryableRead(error) &&
+      !(error instanceof ReadError && error.status === 400),
+  );
   const targetReader = retrying(sourceTargetReader);
   const acceptTarget = admitTarget ?? admit;
   // Only a view created exact reads through a reader that returns rows
@@ -233,6 +270,37 @@ export function createThreadView({
     : "legacy";
   let cursor: ThreadCursor | undefined;
   let pages = 0;
+  // Oldest first: `forward` is where the view opened, older pages read up
+  // from it and newer pages down from it, splitting the thread exactly. A
+  // legacy walk has no newer pages and opens at the newest reply.
+  let forward = exact || mode === "legacy" ? undefined : from;
+  const startCursor = (): ThreadCursor | undefined =>
+    forward ? { created_at: forward, id: "0".repeat(64) } : undefined;
+  let olderMore = !!forward;
+  if (forward) cursor = startCursor();
+  let newerCursor: ThreadCursor | undefined;
+  let newerPages = 0;
+  let newerMore = false;
+  let newerWanted = false;
+  /** The next refresh replaces the replies read oldest first. */
+  let reopened = false;
+  /** Forgets where the view opened and the pages read down from it. */
+  const forgetForward = () => {
+    forward = undefined;
+    newerCursor = undefined;
+    newerPages = 0;
+    newerMore = false;
+    newerWanted = false;
+    olderMore = false;
+  };
+  /** Back to reading from the newest reply, before any of its rows show. */
+  const fromNewest = () => {
+    forward = undefined;
+    cursor = undefined;
+    pages = 0;
+    olderMore = false;
+    again ||= "refresh";
+  };
   const isReply = (event: RelayEvent) =>
     !AUX.has(event.kind) &&
     event.id !== rootId &&
@@ -272,7 +340,7 @@ export function createThreadView({
    * after it: `true`, or the frontier to read to. */
   let older: (() => number) | boolean = false;
   /** The read that failed transiently, which session recovery retries. */
-  let failed: "refresh" | "older" | undefined;
+  let failed: "refresh" | "older" | "newer" | undefined;
   /** The read running is one for a missing parent, or `null` once the relay
    * rejected one: no other follows. See `advance`. */
   let seek: AbortController | null | undefined;
@@ -479,11 +547,21 @@ export function createThreadView({
     const readable = rows.filter(
       (row) => !exact || row.id !== messageId || targetStatus === "ready",
     );
+    // A reply past the newest page read would show after replies not read
+    // yet: it waits for the pages before it. The reader's own sends show.
+    const ahead = (row: ChannelMessage) =>
+      forward !== undefined &&
+      newerMore &&
+      !!newerCursor &&
+      !row.delivery &&
+      (row.createdAt > newerCursor.created_at ||
+        (row.createdAt === newerCursor.created_at && row.id < newerCursor.id));
     const nextReplies = readable
       .filter(
         (row) =>
           row.id !== displayedRoot &&
-          (!rootUnavailable || row.id === messageId),
+          (!rootUnavailable || row.id === messageId) &&
+          !ahead(row),
       )
       .sort(compareMessages);
     for (const row of nextReplies)
@@ -528,6 +606,7 @@ export function createThreadView({
       rootId = undefined;
       cursor = undefined;
       pages = 0;
+      forgetForward();
       again = false;
       older = false;
       failed = undefined;
@@ -537,6 +616,8 @@ export function createThreadView({
         status: "error",
         limited: true,
         canLoadMore: false,
+        canLoadNewer: undefined,
+        opened: undefined,
         error:
           "Thread view exceeded its memory limit. Refresh to read from the beginning.",
       });
@@ -569,6 +650,9 @@ export function createThreadView({
       const through = older === true ? undefined : older;
       older = false;
       void run(false, false, through);
+    } else if (newerWanted) {
+      newerWanted = false;
+      void run(false, false, undefined, false, "newer");
     } else if (
       recover &&
       // A resumed view has no page of its own to read on from yet.
@@ -595,6 +679,7 @@ export function createThreadView({
   if (
     resume &&
     !exact &&
+    forward === undefined &&
     canAccess() &&
     resume.root.id === messageId &&
     (!rootId || rootId === messageId)
@@ -629,6 +714,7 @@ export function createThreadView({
       rootId = undefined;
       cursor = undefined;
       pages = 0;
+      forgetForward();
       held = undefined;
     } else remote = visible(remote);
     remoteIds = new Set(remote.map((event) => event.id));
@@ -636,6 +722,9 @@ export function createThreadView({
       status: "idle",
       canLoadMore: false,
       limited: false,
+      ...(forward === undefined
+        ? { canLoadNewer: undefined, opened: undefined }
+        : {}),
       error: canAccess()
         ? "Thread read interrupted. Refresh to continue."
         : "This channel is no longer available.",
@@ -823,12 +912,17 @@ export function createThreadView({
     // The wait shows as the read it is for.
     publishStatus({ status: "loading", readKind: "older" });
   }
+  async function loadNewer() {
+    if (!failed) return run(false, false, undefined, false, "newer");
+    newerWanted = true;
+  }
   async function run(
     replace: boolean,
     established = false,
     through?: () => number,
     /** For a missing parent, not a person: see `advance`. */
     sought = false,
+    direction: "older" | "newer" = "older",
   ) {
     if (disposed) return;
     // A read someone asked for takes the place of one for a missing parent.
@@ -836,6 +930,7 @@ export function createThreadView({
     else if (controller) {
       if (established) again = "established";
       else if (replace) again ||= "refresh";
+      else if (direction === "newer") newerWanted = true;
       else older = through ?? (older || true);
       return;
     }
@@ -843,7 +938,16 @@ export function createThreadView({
       purge();
       return;
     }
-    if (!replace && (!snapshot.canLoadMore || snapshot.limited)) return;
+    // Past the page limit newer replies are left to jump to latest.
+    if (
+      !replace &&
+      (direction === "newer"
+        ? !snapshot.canLoadNewer || newerPages >= MAX_PAGES
+        : !snapshot.canLoadMore || snapshot.limited)
+    )
+      return;
+    // A refresh of a view opened oldest first re-reads its newer pages.
+    let newerRead = forward !== undefined && (replace || direction === "newer");
     // A retry stays as quiet as the failure it follows.
     const background =
       established || sought || (replace && (!!shown || !!failed));
@@ -862,9 +966,17 @@ export function createThreadView({
     if (established) dropped = false;
     const active = () =>
       !disposed && !owned.signal.aborted && controller === owned;
-    const targetPages = replace ? Math.max(1, pages) : 1;
-    let nextCursor = replace ? undefined : cursor;
-    let nextPages = replace ? 0 : pages;
+    const targetPages = replace
+      ? Math.max(1, newerRead ? newerPages : pages)
+      : 1;
+    let nextCursor = newerRead
+      ? replace
+        ? startCursor()
+        : newerCursor
+      : replace
+        ? undefined
+        : cursor;
+    let nextPages = replace ? 0 : newerRead ? newerPages : pages;
     let fetched: readonly RelayEvent[] = [];
     let branchSelection: { revision: number; id: string } | undefined;
     // Repair retains already-verified presentation; only a new/unavailable
@@ -878,7 +990,12 @@ export function createThreadView({
         error: undefined,
         // A quiet retry leaves a page asked for behind it showing as that
         // page.
-        readKind: replace && !(background && older) ? "refresh" : "older",
+        readKind:
+          replace && !(background && older)
+            ? "refresh"
+            : direction === "newer"
+              ? "newer"
+              : "older",
       });
     try {
       if (exact && replace) {
@@ -939,20 +1056,34 @@ export function createThreadView({
         include_aux: true,
       };
       const windowRead = (signal: AbortSignal) =>
-        reader.read(
+        (newerRead ? newerReader : reader).read(
           [
             {
               ...filter,
               kinds: STRICT_WINDOW_KINDS,
               limit: nextPages === 0 ? INITIAL_WINDOW_SIZE : PAGE_SIZE,
               thread_window: true,
-              ...(nextCursor
-                ? { until: nextCursor.created_at, before_id: nextCursor.id }
-                : {}),
+              ...(newerRead
+                ? {
+                    direction: "newer" as const,
+                    ...(nextCursor
+                      ? {
+                          since: nextCursor.created_at,
+                          after_id: nextCursor.id,
+                        }
+                      : {}),
+                  }
+                : nextCursor
+                  ? { until: nextCursor.created_at, before_id: nextCursor.id }
+                  : {}),
             },
           ],
           { signal, ...yielding },
         );
+      // Replies held before any read of this refresh began, so none arrived
+      // after a window was answered. The relay leaves a deleted reply out of
+      // its pages, and its deletion too when that names nothing else.
+      const cached = replace ? unverified() : new Set<string>();
       let firstWindow: ReturnType<typeof windowRead> | undefined;
       let root: readonly RelayEvent[] = [];
       if (mode !== "legacy") {
@@ -994,124 +1125,169 @@ export function createThreadView({
       // A strict refresh re-reads from the newest end. Live replay covers
       // minutes, not a long disconnect, so keep paging until a reply kept
       // across the drop is reached.
-      const kept = replace ? (held ?? unverified()) : new Set<string>();
+      const kept =
+        replace && !newerRead && !reopened
+          ? (held ?? unverified())
+          : new Set<string>();
       let reached = !kept.size;
       let more = false;
+      /** Held replies a run's signed pages cover but no longer return. */
+      let gone = new Set<string>();
       // Where the loop passed the range the reader had, so a fill that never
       // reaches a pre-refresh reply can settle back on it.
       let range: { cursor: ThreadCursor | undefined } | undefined;
       let oldest = Infinity;
-      for (
-        let page = 0;
-        page < targetPages ||
-        (mode === "older" && !reached && page < MAX_PAGES) ||
-        (through !== undefined && oldest > through() && nextPages < MAX_PAGES);
-        page++
-      ) {
-        let response: readonly RelayEvent[];
-        let bounds: ReturnType<typeof threadBounds> | undefined;
-        if (mode !== "legacy") {
-          try {
-            const read = firstWindow ?? windowRead(owned.signal);
-            firstWindow = undefined;
-            const page = await read;
-            if (!active()) return;
-            const bound = page.find((event) => event.kind === 39007);
-            if (!bound) throw new MissingThreadBounds();
-            bounds = threadBounds(bound); // Reader already verified signer and full request binding.
-            mode = "older";
-            response = [
-              ...root,
-              ...page.filter((event) => event.kind !== 39007),
-            ];
-          } catch (error) {
-            if (!active()) return;
-            if (
-              !(error instanceof MissingThreadBounds) ||
-              !error.legacyRows ||
-              mode !== "probe"
-            )
-              throw error;
-            // A 200 without bounds is not support. Probe rows never entered the
-            // session; retry from scratch without a reverse cursor or opt-in.
-            mode = "legacy";
-            nextCursor = undefined;
-            nextPages = 0;
-            response = await reader.read([rootFilter, filter], {
-              signal: owned.signal,
-            });
-          }
-        } else {
-          response = await reader.read(
-            [
-              rootFilter,
-              {
-                ...filter,
-                ...(nextCursor
-                  ? {
-                      thread_cursor: nextCursor.created_at,
-                      thread_cursor_id: nextCursor.id,
-                    }
-                  : {}),
-              },
-            ],
-            { signal: owned.signal },
-          );
-        }
-        if (!active()) return;
-        const events = admit(response);
-        if (!active()) return;
-        if (
-          !events.some(
-            (event) =>
-              event.id === rootId &&
-              isThreadContent(event) &&
-              inChannel(event, channelId) &&
-              !threadReference(event),
-          )
+      // Reads `target` pages on from `nextCursor`; false once the run is over.
+      const readPages = async (target: number) => {
+        const direction = newerRead ? "newer" : "older";
+        const from = nextCursor;
+        const returned = new Set<string>();
+        let signed = true;
+        gone = new Set();
+        for (
+          let page = 0;
+          page < target ||
+          (!newerRead && mode === "older" && !reached && page < MAX_PAGES) ||
+          (through !== undefined &&
+            oldest > through() &&
+            nextPages < MAX_PAGES);
+          page++
         ) {
-          // Hide unavailable history without throwing away known tombstones.
-          rootUnavailable = true;
-          cursor = undefined;
-          pages = 0;
-          publish({ canLoadMore: false });
-          throw new Error("The original thread message is unavailable.");
+          let response: readonly RelayEvent[];
+          let bounds: ReturnType<typeof threadBounds> | undefined;
+          if (mode !== "legacy") {
+            try {
+              const read = firstWindow ?? windowRead(owned.signal);
+              firstWindow = undefined;
+              const page = await read;
+              if (!active()) return false;
+              const bound = page.find((event) => event.kind === 39007);
+              if (!bound) throw new MissingThreadBounds();
+              // Reader already verified signer and full request binding.
+              bounds = threadBounds(bound, newerRead ? "newer" : "older");
+              mode = "older";
+              response = [
+                ...root,
+                ...page.filter((event) => event.kind !== 39007),
+              ];
+            } catch (error) {
+              if (!active()) return false;
+              if (
+                !(error instanceof MissingThreadBounds) ||
+                !error.legacyRows ||
+                mode !== "probe"
+              )
+                throw error;
+              // A 200 without bounds is not support. Probe rows never entered the
+              // session; retry from scratch without a reverse cursor or opt-in.
+              // A legacy walk reads every page from the first reply.
+              mode = "legacy";
+              forward = undefined;
+              newerRead = false;
+              olderMore = false;
+              nextCursor = undefined;
+              nextPages = 0;
+              response = await reader.read([rootFilter, filter], {
+                signal: owned.signal,
+              });
+            }
+          } else {
+            response = await reader.read(
+              [
+                rootFilter,
+                {
+                  ...filter,
+                  ...(nextCursor
+                    ? {
+                        thread_cursor: nextCursor.created_at,
+                        thread_cursor_id: nextCursor.id,
+                      }
+                    : {}),
+                },
+              ],
+              { signal: owned.signal },
+            );
+          }
+          if (!active()) return false;
+          const events = admit(response);
+          if (!active()) return false;
+          if (
+            !events.some(
+              (event) =>
+                event.id === rootId &&
+                isThreadContent(event) &&
+                inChannel(event, channelId) &&
+                !threadReference(event),
+            )
+          ) {
+            // Hide unavailable history without throwing away known tombstones.
+            rootUnavailable = true;
+            cursor = undefined;
+            pages = 0;
+            publish({ canLoadMore: false });
+            throw new Error("The original thread message is unavailable.");
+          }
+          // Count traversal rows before presentation filtering. The bridge may return
+          // other content kinds, and appended auxiliaries do not consume its page limit.
+          const replies = events.filter(isReply).sort(compare);
+          for (const event of replies) returned.add(event.id);
+          signed &&= !!bounds;
+          reached ||= replies.some((event) => kept.has(event.id));
+          for (const event of replies)
+            oldest = Math.min(oldest, event.created_at);
+          if (
+            !bounds &&
+            replies.some(
+              (event) => nextCursor && compare(event, nextCursor) <= 0,
+            )
+          )
+            throw new Error(
+              "Thread pagination did not advance. Refresh to try again.",
+            );
+          nextCursor = bounds
+            ? (bounds.cursor ?? undefined)
+            : (replies.at(-1) ?? nextCursor);
+          nextPages++;
+          fetched = union(fetched, related(events));
+          if (fetched.length > maxEvents || listByteSize(fetched) > MAX_BYTES) {
+            retain(fetched);
+            return false;
+          }
+          // Only strict bounds prove exhaustion. Legacy short pages may be filtered
+          // after LIMIT, so an empty continuation means merely no more returned.
+          more = bounds ? bounds.hasMore : replies.length > 0;
+          if (nextPages === targetPages) range = { cursor: nextCursor };
+          // Each older page commits as it lands, so a later failure retries
+          // from the next page rather than the first.
+          if (!replace) {
+            if (!retain(union(remote, fetched))) return false;
+            if (newerRead) {
+              newerCursor = nextCursor;
+              newerPages = nextPages;
+            } else {
+              cursor = nextCursor;
+              pages = nextPages;
+            }
+          }
+          if (!more) break;
         }
-        // Count traversal rows before presentation filtering. The bridge may return
-        // other content kinds, and appended auxiliaries do not consume its page limit.
-        const replies = events.filter(isReply).sort(compare);
-        reached ||= replies.some((event) => kept.has(event.id));
-        for (const event of replies)
-          oldest = Math.min(oldest, event.created_at);
-        if (
-          !bounds &&
-          replies.some((event) => nextCursor && compare(event, nextCursor) <= 0)
-        )
-          throw new Error(
-            "Thread pagination did not advance. Refresh to try again.",
+        const to = more ? nextCursor : undefined;
+        if (cached.size && signed && (to || !more))
+          gone = new Set(
+            remote
+              .filter(
+                (event) =>
+                  cached.has(event.id) &&
+                  !returned.has(event.id) &&
+                  STRICT_WINDOW_KINDS.includes(event.kind) &&
+                  pastCursor(direction, from, event) &&
+                  !(to && pastCursor(direction, to, event)),
+              )
+              .map((event) => event.id),
           );
-        nextCursor = bounds
-          ? (bounds.cursor ?? undefined)
-          : (replies.at(-1) ?? nextCursor);
-        nextPages++;
-        fetched = union(fetched, related(events));
-        if (fetched.length > maxEvents || listByteSize(fetched) > MAX_BYTES) {
-          retain(fetched);
-          return;
-        }
-        // Only strict bounds prove exhaustion. Legacy short pages may be filtered
-        // after LIMIT, so an empty continuation means merely no more returned.
-        more = bounds ? bounds.hasMore : replies.length > 0;
-        if (nextPages === targetPages) range = { cursor: nextCursor };
-        // Each older page commits as it lands, so a later failure retries
-        // from the next page rather than the first.
-        if (!replace) {
-          if (!retain(union(remote, fetched))) return;
-          cursor = nextCursor;
-          pages = nextPages;
-        }
-        if (!more) break;
-      }
+        return true;
+      };
+      if (!(await readPages(targetPages))) return;
       if (!active()) return;
       // A bounded response cannot retract observed evidence. Retain known edits,
       // tombstones and live rows even when a later finite read omits them. Replies
@@ -1119,7 +1295,12 @@ export function createThreadView({
       // pages read past the reader's range stay as evidence, but the range
       // settles back on the reader's: as the retained range, every later
       // refresh would re-read them all.
-      const unreached = mode === "older" && !reached && more;
+      // Nothing after where the view opened: open at the newest reply.
+      if (newerRead && replace && forward && !more && !fetched.some(isReply)) {
+        fromNewest();
+        return;
+      }
+      const unreached = !newerRead && mode === "older" && !reached && more;
       if (unreached && range) {
         nextCursor = range.cursor;
         nextPages = targetPages;
@@ -1127,15 +1308,49 @@ export function createThreadView({
       if (
         !retain(
           union(
-            unreached ? remote.filter((event) => !kept.has(event.id)) : remote,
+            reopened && replace
+              ? remote.filter((event) => !isReply(event))
+              : remote.filter(
+                  (event) =>
+                    !gone.has(event.id) && !(unreached && kept.has(event.id)),
+                ),
             fetched,
           ),
         )
       )
         return;
+      if (replace) reopened = false;
       rootUnavailable = false;
-      cursor = nextCursor;
-      pages = nextPages;
+      if (newerRead) {
+        newerCursor = nextCursor;
+        newerPages = nextPages;
+        newerMore = more;
+      } else {
+        cursor = nextCursor;
+        pages = nextPages;
+        if (forward !== undefined) olderMore = more;
+      }
+      // The replies read above where the view opened are read again too, for
+      // the edits and deletions a drop missed.
+      if (newerRead && replace && pages > 0) {
+        newerRead = false;
+        nextCursor = startCursor();
+        nextPages = 0;
+        fetched = [];
+        if (!(await readPages(pages))) return;
+        if (
+          !retain(
+            union(
+              remote.filter((event) => !gone.has(event.id)),
+              fetched,
+            ),
+          )
+        )
+          return;
+        cursor = nextCursor;
+        pages = nextPages;
+        olderMore = more;
+      }
       if (replace) readAt = startedAt;
       // While the stream is down (a drop mid-refresh ran stale() first) the
       // held replies stand; a view holding none, or a fill that gave them up,
@@ -1157,23 +1372,44 @@ export function createThreadView({
         error: undefined,
         readKind: undefined,
         direction: mode === "older" ? "older" : "forward",
-        canLoadMore: more && pages < MAX_PAGES,
-        limited: more && pages >= MAX_PAGES,
+        ...(forward === undefined
+          ? {
+              canLoadMore: more && pages < MAX_PAGES,
+              limited: more && pages >= MAX_PAGES,
+              canLoadNewer: undefined,
+              opened: undefined,
+            }
+          : {
+              canLoadMore: olderMore && pages < MAX_PAGES,
+              limited: olderMore && pages >= MAX_PAGES,
+              canLoadNewer: newerMore,
+              opened: forward,
+            }),
       });
     } catch (error) {
       if (active()) {
-        // A relay's rejection is not one: the same read fails the same way.
+        // A relay that rejects newer windows opens at the newest reply.
         if (
+          newerRead &&
+          replace &&
+          !newerPages &&
+          error instanceof ReadError &&
+          error.status === 400
+        )
+          fromNewest();
+        // A relay's rejection is not one: the same read fails the same way.
+        else if (
           recover &&
           canRefresh() &&
           (error instanceof ReadError && error.status !== undefined
             ? transientStatus(error.status)
             : isRetryableRead(error))
         ) {
-          failed = replace ? "refresh" : "older";
+          failed = replace ? "refresh" : direction;
           // The page a person asked for is still wanted once this recovers,
           // to the frontier asked for last.
-          if (!replace && !sought && typeof older !== "function")
+          if (!replace && direction === "newer") newerWanted = true;
+          else if (!replace && !sought && typeof older !== "function")
             older = through ?? true;
           publishStatus({});
         } else if (sought && !rootUnavailable) {
@@ -1185,6 +1421,7 @@ export function createThreadView({
           // A failed repair stays visible with Retry; the page queued behind
           // it would clear that error.
           older = false;
+          newerWanted = false;
           if (targetStatus === "loading") targetStatus = "error";
           // A failed refresh shows what is read, as a fresh view would.
           if (replace && shown) {
@@ -1196,7 +1433,7 @@ export function createThreadView({
             error: String(error),
             // A background read published no kind when it began, and a
             // page asked for behind it published its own.
-            readKind: replace ? "refresh" : "older",
+            readKind: replace ? "refresh" : direction,
           });
         }
       }
@@ -1232,6 +1469,8 @@ export function createThreadView({
      * outside the root's window. A retarget only to the root keeps its rows. */
     resume(): ThreadResume | "keep" | undefined {
       if (controller || shown || selectedReply || failed) return "keep";
+      // Rows read oldest first are not the newest end a resume shows.
+      if (forward !== undefined) return undefined;
       const { status, root, replies, direction, canLoadMore, limited } =
         snapshot;
       if (
@@ -1327,6 +1566,16 @@ export function createThreadView({
         return run(true);
       },
       loadMore: more,
+      loadNewer,
+      latest() {
+        if (forward === undefined) return Promise.resolve();
+        forgetForward();
+        cursor = undefined;
+        pages = 0;
+        reopened = true;
+        publishStatus({ canLoadNewer: undefined, opened: undefined });
+        return run(true);
+      },
       dispose() {
         listeners.clear();
         purge(true);

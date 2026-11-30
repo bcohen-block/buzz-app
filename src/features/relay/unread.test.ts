@@ -4725,6 +4725,91 @@ it("judges a reply's unread as of an earlier thread read time, keeping its indiv
   ]);
 });
 
+it("says where a reader left a thread, through the replies read without a gap", async () => {
+  const h = setup();
+  h.grant("room");
+  const root = message(h.viewer, "room", "root", 11);
+  const replies = [12, 13, 14].map((at) =>
+    message(h.alice, "room", `reply ${at}`, at, [["e", root.id, "", "reply"]]),
+  );
+  const [first, second, third] = replies;
+  assert.exists(first);
+  assert.exists(second);
+  assert.exists(third);
+  h.emit([root, ...replies]);
+  // Unknown until read state loads, then never visited.
+  expect(h.session.unread.threadVisited("room", root.id)).toBeUndefined();
+  await vi.waitFor(() =>
+    expect(h.session.unread.threadVisited("room", root.id)).toBe(0),
+  );
+  const reading = h.session.unread.reading("room", root.id);
+  await reading.observe([first.id, second.id]);
+  // Single reply marks alone say nothing of the replies around them.
+  expect(h.session.unread.threadVisited("room", root.id)).toBe(0);
+  await reading.readSpan(
+    root.id,
+    replies.map((reply) => reply.id),
+  );
+  reading.dispose();
+  expect(h.session.unread.threadVisited("room", root.id)).toBe(13);
+  const lease = h.session.unread.reading("room");
+  await lease.catchUp(third.id, root.id);
+  lease.dispose();
+  expect(h.session.unread.threadVisited("room", root.id)).toBe(14);
+});
+
+it("keeps a thread's unread replies before one read on its own, such as through a link", async () => {
+  const h = setup();
+  h.grant("room");
+  const root = message(h.viewer, "room", "root", 11);
+  const replies = [12, 13, 14, 15].map((at) =>
+    message(h.alice, "room", `reply ${at}`, at, [["e", root.id, "", "reply"]]),
+  );
+  const [first, , , linked] = replies;
+  assert.exists(first);
+  assert.exists(linked);
+  h.emit([root, ...replies]);
+  await vi.waitFor(() =>
+    expect(h.session.unread.threadVisited("room", root.id)).toBe(0),
+  );
+  const reading = h.session.unread.reading("room", root.id);
+  await reading.observe([linked.id]);
+  await reading.readSpan(
+    root.id,
+    replies.map((reply) => reply.id),
+  );
+  reading.dispose();
+  expect(h.session.unread.threadVisited("room", root.id)).toBe(0);
+  expect(h.session.unread.attention("room", first.id).unread).toBe(true);
+});
+
+it("reopens at a second whose replies were read only in part", async () => {
+  const h = setup();
+  h.grant("room");
+  const root = message(h.viewer, "room", "root", 11);
+  const before = message(h.alice, "room", "before", 12, [
+    ["e", root.id, "", "reply"],
+  ]);
+  const pair = ["one", "two"].map((content) =>
+    message(h.alice, "room", content, 13, [["e", root.id, "", "reply"]]),
+  );
+  const [read, unread] = pair;
+  assert.exists(read);
+  assert.exists(unread);
+  h.emit([root, before, ...pair]);
+  await vi.waitFor(() =>
+    expect(h.session.unread.threadVisited("room", root.id)).toBe(0),
+  );
+  const reading = h.session.unread.reading("room", root.id);
+  await reading.observe([before.id, read.id]);
+  await reading.readSpan(root.id, [before.id, read.id, unread.id]);
+  reading.dispose();
+  // Opening after 12 shows both replies at 13, so the unread one is not skipped.
+  expect(h.session.unread.threadVisited("room", root.id)).toBe(12);
+  expect(h.session.unread.attention("room", unread.id).unread).toBe(true);
+  expect(h.session.unread.attention("room", read.id).unread).toBe(false);
+});
+
 it("thread bottom catch-up clears only its thread and ignores a peer thread override", async () => {
   const h = setup();
   h.grant("room");

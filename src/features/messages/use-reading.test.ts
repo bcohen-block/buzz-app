@@ -96,6 +96,7 @@ function setup({
     view: ReturnType<typeof vi.fn>;
     observe: ReturnType<typeof vi.fn>;
     catchUp: ReturnType<typeof vi.fn>;
+    readSpan: ReturnType<typeof vi.fn>;
     dispose: ReturnType<typeof vi.fn>;
     manual: number;
   }[] = [];
@@ -109,6 +110,7 @@ function setup({
       view: vi.fn(),
       observe: vi.fn(() => observe()),
       catchUp: vi.fn(async () => {}),
+      readSpan: vi.fn(async () => {}),
       dispose: vi.fn(),
     };
     leases.push(lease);

@@ -191,6 +191,7 @@ function messagesHarness(
     listeners: Set<() => void>;
     refresh: ReturnType<typeof vi.fn<() => Promise<void>>>;
     loadMore: ReturnType<typeof vi.fn<() => Promise<void>>>;
+    loadNewer: ReturnType<typeof vi.fn<() => Promise<void>>>;
     retarget: ReturnType<typeof vi.fn<ThreadView["retarget"]>>;
     dispose: ReturnType<typeof vi.fn>;
   })[] = [];
@@ -206,6 +207,8 @@ function messagesHarness(
       },
       refresh: vi.fn(async () => {}),
       loadMore: vi.fn(async () => {}),
+      loadNewer: vi.fn(async () => {}),
+      latest: vi.fn(async () => {}),
       retarget: vi.fn<ThreadView["retarget"]>(async () => "selected"),
       dispose: vi.fn(),
       listeners,
@@ -233,6 +236,7 @@ function messagesHarness(
       subscribe: () => () => {},
       attention: () => ({ unread: false }),
       threadReadThrough: () => -1,
+      threadVisited: () => undefined,
     },
   } as unknown as RelaySession;
   vi.spyOn(document, "hasFocus").mockReturnValue(false);
@@ -712,6 +716,7 @@ it("holds seeded rows behind the loader until the first page, and unread until t
     view: vi.fn(),
     observe,
     catchUp: vi.fn(async () => {}),
+    readSpan: vi.fn(async () => {}),
     dispose: vi.fn(),
   }));
   Object.assign(h.session.unread, {
@@ -780,6 +785,7 @@ it.each([false, true])(
       view: vi.fn(),
       observe,
       catchUp: vi.fn(async () => {}),
+      readSpan: vi.fn(async () => {}),
       dispose: vi.fn(),
     }));
     Object.assign(h.session.unread, {
@@ -838,6 +844,7 @@ it("scopes its reading leases to its thread while the original is unavailable", 
     view: vi.fn(),
     observe: vi.fn(async () => {}),
     catchUp: vi.fn(async () => {}),
+    readSpan: vi.fn(async () => {}),
     dispose: vi.fn(),
   }));
   Object.assign(h.session.unread, {
@@ -1748,7 +1755,7 @@ it("renders replies after the original without a reply-count divider", () => {
   expect(screen.queryByText("1 reply")).not.toBeInTheDocument();
 });
 
-it("keeps older-page loading quiet and retry between root and replies", () => {
+it("keeps older-page loading quiet, retry above the replies and the root above all of them", () => {
   const h = messagesHarness();
   h.snapshot.direction = "older";
   h.snapshot.canLoadMore = true;
@@ -1761,11 +1768,11 @@ it("keeps older-page loading quiet and retry between root and replies", () => {
   h.snapshot.status = "loading";
   h.snapshot.readKind = "older";
   h.render();
-  const root = screen.getByText("root").closest("article");
   const reply = screen.getByText("older reply").closest("article");
-  if (!root || !reply) throw new Error("Missing root or older reply");
+  if (!reply) throw new Error("Missing older reply");
   expect(within(section).queryByText("Loading older replies…")).toBeNull();
-  expect(root).toBeVisible();
+  // Older replies still load above, so the root would be pushed away.
+  expect(within(section).queryByText("root")).toBeNull();
   expect(reply).toBeVisible();
   expect(within(section).queryByText("Loading thread…")).toBeNull();
 
@@ -1775,9 +1782,6 @@ it("keeps older-page loading quiet and retry between root and replies", () => {
   const alert = within(section).getByRole("alert");
   expect(alert).toHaveTextContent("offline");
   expect(
-    root.compareDocumentPosition(alert) & Node.DOCUMENT_POSITION_FOLLOWING,
-  ).toBeTruthy();
-  expect(
     alert.compareDocumentPosition(reply) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
   fireEvent.click(within(section).getByRole("button", { name: "Try again" }));
@@ -1786,8 +1790,45 @@ it("keeps older-page loading quiet and retry between root and replies", () => {
 
   h.snapshot.status = "ready";
   h.snapshot.error = undefined;
+  h.snapshot.canLoadMore = false;
   h.render();
   expect(within(section).queryByText("Loading older replies…")).toBeNull();
+  const root = screen.getByText("root").closest("article");
+  if (!root) throw new Error("Missing root once every older reply loaded");
+  expect(
+    root.compareDocumentPosition(reply) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+
+  // Past the page limit some older replies never load, so the root stays away.
+  h.snapshot.limited = true;
+  h.render();
+  expect(within(section).queryByText("root")).toBeNull();
+  h.snapshot.target = h.snapshot.root;
+  h.render();
+  expect(within(section).getByText("root")).toBeVisible();
+});
+it("shows a failed newer page's retry below the replies, and retries only that page", () => {
+  const h = messagesHarness();
+  h.snapshot.direction = "older";
+  h.snapshot.canLoadNewer = true;
+  h.snapshot.replies = [{ ...row, id: "first-reply", content: "first reply" }];
+  h.snapshot.status = "error";
+  h.snapshot.readKind = "newer";
+  h.snapshot.error = "offline";
+  const section = h.render();
+  const reply = screen.getByText("first reply").closest("article");
+  if (!reply) throw new Error("Missing reply");
+  const alert = within(section).getByRole("alert");
+  expect(alert).toHaveTextContent("offline");
+  expect(
+    reply.compareDocumentPosition(alert) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(within(section).queryByText("This thread didn’t load.")).toBeNull();
+  const refreshes = h.view.refresh.mock.calls.length;
+  h.view.loadNewer.mockClear();
+  fireEvent.click(within(section).getByRole("button", { name: "Try again" }));
+  expect(h.view.loadNewer).toHaveBeenCalledOnce();
+  expect(h.view.refresh).toHaveBeenCalledTimes(refreshes);
 });
 it("keeps retained-range repair quiet and retry after the replies", () => {
   const h = messagesHarness();
@@ -2456,7 +2497,13 @@ it.each([false, true])(
           ({ capability: "frontier-sync" }) as ReturnType<
             RelaySession["unread"]["sync"]
           >,
-        reading: () => ({ view() {}, observe, catchUp, dispose() {} }),
+        reading: () => ({
+          view() {},
+          observe,
+          catchUp,
+          readSpan: async () => {},
+          dispose() {},
+        }),
         leave() {},
       },
     };
@@ -2526,6 +2573,7 @@ it("a closed relayed group at the bottom catches up through its latest reply, sa
       reading: () => ({
         view() {},
         observe: async () => {},
+        readSpan: async () => {},
         catchUp,
         dispose() {},
       }),
@@ -3656,7 +3704,13 @@ it("a reader hidden while its route retargets reads nothing until the route rest
   const catchUp = vi.fn(async () => {});
   Object.assign(h.session.unread, {
     sync: () => ({ capability: "frontier-sync" }),
-    reading: () => ({ view() {}, observe, catchUp, dispose() {} }),
+    reading: () => ({
+      view() {},
+      observe,
+      catchUp,
+      readSpan: async () => {},
+      dispose() {},
+    }),
     leave() {},
   });
   const props = h.props as ThreadPanelProps;
@@ -3784,4 +3838,46 @@ it("reveals a completed step selected by an exact thread link", async () => {
   expect(
     screen.getByRole("button", { name: /Collapse activity history/ }),
   ).toBeVisible();
+});
+
+it("reads a thread through its replies only when none is missing between them and its read time", async () => {
+  const h = messagesHarness();
+  const replies = [2, 3, 4].map((at) => ({
+    ...row,
+    id: String(at).repeat(64),
+    content: `reply ${at}`,
+    createdAt: at,
+    threadRootId: row.id,
+    replyParentId: row.id,
+  }));
+  const readSpan = vi.fn(async () => {});
+  Object.assign(h.session.unread, {
+    threadReadThrough: () => 1,
+    attention: (_channel: string, id: string) => ({
+      unread: id === replies[2]?.id,
+    }),
+    reading: () => ({
+      view() {},
+      observe: async () => {},
+      catchUp: async () => {},
+      readSpan,
+      dispose() {},
+    }),
+  });
+  // A link opened the latest page: older replies may be missing above it.
+  h.snapshot.replies = replies;
+  h.snapshot.direction = "older";
+  h.snapshot.canLoadMore = true;
+  h.render();
+  await act(async () => {});
+  expect(readSpan).not.toHaveBeenCalled();
+  // Opened at the read time, every reply after it is loaded.
+  h.snapshot.canLoadNewer = true;
+  h.snapshot.opened = 1;
+  h.render();
+  await act(async () => {});
+  expect(readSpan).toHaveBeenLastCalledWith(
+    row.id,
+    replies.map((reply) => reply.id),
+  );
 });

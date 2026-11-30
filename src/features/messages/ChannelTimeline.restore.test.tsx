@@ -406,6 +406,7 @@ function boundaryFixture({ reading = false } = {}) {
             dispose: () => {},
             observe,
             catchUp,
+            readSpan: async () => {},
           }),
         }
       : {}),
@@ -3053,7 +3054,13 @@ it("reads through the last message when a Huddle card is newest, with no plugin 
     unread: {
       ...owner.session.unread,
       sync: () => sync,
-      reading: () => ({ view: () => {}, dispose: () => {}, observe, catchUp }),
+      reading: () => ({
+        view: () => {},
+        dispose: () => {},
+        observe,
+        catchUp,
+        readSpan: async () => {},
+      }),
     },
   };
   const base = {
@@ -3256,7 +3263,13 @@ async function pendingReader() {
     unread: {
       ...owner.session.unread,
       sync: () => sync,
-      reading: () => ({ view: () => {}, dispose: () => {}, observe, catchUp }),
+      reading: () => ({
+        view: () => {},
+        dispose: () => {},
+        observe,
+        catchUp,
+        readSpan: async () => {},
+      }),
     },
   };
   const base = {

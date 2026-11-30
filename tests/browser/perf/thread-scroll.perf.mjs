@@ -64,13 +64,30 @@ async function openPositioned(page, app) {
 }
 
 // Upward wheel input at the top requests the remaining older pages, so each
-// step waits for its request and rows.
-async function loadHistory(page, app) {
+// step waits for its request and rows. A thread never read opens at its root
+// instead, and downward input at the bottom reads its newer pages.
+async function loadHistory(page, app, rootId) {
   const element = history(page);
   const expected =
     THREAD_REPLIES - app.inboxWindow.replies.filter(isNested).length;
   const box = await element.boundingBox();
   await page.mouse.move(box.x + box.width - 12, box.y + box.height / 2);
+  if (await element.locator(`[data-message-id="${rootId}"]`).count())
+    for (
+      let before = await element.locator(topLevel).count();
+      before < expected;
+      before = await element.locator(topLevel).count()
+    ) {
+      await element.evaluate((node) => {
+        node.scrollTop = node.scrollHeight;
+      });
+      await page.mouse.wheel(0, 400);
+      await expect
+        .poll(() => element.locator(topLevel).count(), {
+          message: "newer page rendered",
+        })
+        .toBeGreaterThan(before);
+    }
   let released = app.pending.length;
   for (
     let before = await element.locator(topLevel).count();
@@ -118,7 +135,7 @@ for (const name of ["thread-scroll-open", ...Object.keys(gestures)])
       await reply.click();
       const element = history(page);
       await openPositioned(page, app);
-      const loaded = await loadHistory(page, app);
+      const loaded = await loadHistory(page, app, ids[0]);
       await element.evaluate((node) => {
         node.scrollTop = node.scrollHeight;
       });

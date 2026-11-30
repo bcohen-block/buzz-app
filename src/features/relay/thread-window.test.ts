@@ -26,12 +26,13 @@ function bounds(
   patch: Record<string, unknown> = {},
   key = relay,
 ) {
+  const direction = filter.direction ?? "older";
   const digest = createHash("sha256")
     .update(
       JSON.stringify([
         "tw",
         1,
-        "older",
+        direction,
         "relay.example:8443",
         viewer.pubkey,
         channel,
@@ -39,7 +40,13 @@ function bounds(
         filter.limit,
         filter.depth_limit ?? 100,
         [...new Set(filter.kinds)].sort((a, b) => a - b),
-        filter.until === undefined ? null : [filter.until, filter.before_id],
+        direction === "newer"
+          ? filter.since === undefined
+            ? null
+            : [filter.since, filter.after_id]
+          : filter.until === undefined
+            ? null
+            : [filter.until, filter.before_id],
         filter.include_aux ?? false,
       ]),
     )
@@ -53,7 +60,7 @@ function bounds(
     ],
     content: JSON.stringify({
       version: 1,
-      direction: "older",
+      direction,
       has_more: cursor !== null,
       next_cursor: cursor,
       ...patch,
@@ -118,6 +125,22 @@ it("matches the Rust binding vector and normalized authority, including IPv6 and
     ),
   ).toBe(
     "tw:1:5252322dfd797ddb1d5f1150acd4cf914b9fc09e39bcf3048d25aed514b3546d",
+  );
+  expect(
+    await threadBinding(
+      {
+        thread_window: true,
+        "#h": [channel],
+        "#e": ["ab".repeat(32)],
+        kinds: [9],
+        limit: 50,
+        direction: "newer",
+      },
+      "https://relay.example",
+      "ab".repeat(32),
+    ),
+  ).toBe(
+    "tw:1:e403992cd5cdaed6fd7ed2a6eda2d60b1cd73e0932b56a22ba5eb863fb6aa397",
   );
   expect(threadAuthority("wss://RELAY.example.:8443")).toBe(
     "relay.example.:8443",
@@ -1068,6 +1091,54 @@ it("stops an exact view's overlapped window when the root is missing", async () 
   expect(window?.filter.thread_window).toBe(true);
   expect(window?.signal?.aborted).toBe(true);
   release();
+});
+
+it("keeps a live reply that arrives after an exact view's refresh window was answered", async () => {
+  const earlier = reply(0);
+  const live = reply(1);
+  let holdRoot: Promise<void> | undefined;
+  let answered = false;
+  const reader = {
+    async read(filters: readonly ReadFilter[]) {
+      const [f] = filters;
+      assert.exists(f);
+      if (f.ids?.[0] === earlier.id) return [earlier];
+      if (f.ids) {
+        await holdRoot;
+        return [root];
+      }
+      if (!f.thread_window) return [];
+      answered = true;
+      return [earlier, bounds(f)];
+    },
+  };
+  const thread = createThreadView({
+    channelId: channel,
+    messageId: earlier.id,
+    relayAuthor: relay.pubkey,
+    reader,
+    seed: undefined,
+    local: undefined,
+    exact: true,
+    canAccess: () => true,
+    visible: (events) => events,
+    notify: () => {},
+  });
+  await thread.view.refresh();
+  let release!: () => void;
+  holdRoot = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  answered = false;
+  const refreshing = thread.view.refresh();
+  // The window overlaps the held root read and answers before the live reply.
+  await vi.waitFor(() => expect(answered).toBe(true));
+  thread.receive([live]);
+  release();
+  await refreshing;
+  expect(thread.view.snapshot().replies.map((row) => row.id)).toEqual(
+    expect.arrayContaining([earlier.id, live.id]),
+  );
 });
 
 it("revalidates a missing strict root before repair and preserves tombstones on retry", async () => {
@@ -2026,4 +2097,310 @@ it("pages a 2,050-reply strict thread all the way to its oldest reply", async ()
   } finally {
     thread.view.dispose();
   }
+});
+
+// A strict-window relay over `replies` that pages in either direction.
+const windowed =
+  (replies: readonly RelayEvent[]) =>
+  (f: ReadFilter): readonly RelayEvent[] => {
+    if (f.ids) return [root];
+    const newer = f.direction === "newer";
+    const eligible = replies
+      .filter((e) =>
+        newer
+          ? f.since === undefined ||
+            e.created_at > f.since ||
+            (e.created_at === f.since && e.id < (f.after_id ?? ""))
+          : f.until === undefined ||
+            e.created_at < f.until ||
+            (e.created_at === f.until && e.id > (f.before_id ?? "")),
+      )
+      .sort((a, b) =>
+        newer
+          ? a.created_at - b.created_at || b.id.localeCompare(a.id)
+          : b.created_at - a.created_at || a.id.localeCompare(b.id),
+      );
+    const page = eligible.slice(0, f.limit);
+    const last = page.at(-1);
+    return [
+      ...page,
+      bounds(
+        f,
+        last && eligible.length > page.length
+          ? { created_at: last.created_at, id: last.id }
+          : null,
+      ),
+    ];
+  };
+const windowReads = (requests: readonly ReadFilter[][]) =>
+  requests.flat().filter((f) => f.thread_window);
+
+it("opens a never-read thread at its first replies and reads newer pages down to a live reply held back until then", async () => {
+  const replies = Array.from({ length: 70 }, (_, n) => reply(n));
+  const h = await setup(windowed(replies));
+  const view = h.session.thread(channel, root.id, { from: 0 });
+  cleanup.push(view.dispose);
+  await view.refresh();
+  const ids = () => view.snapshot().replies.map((row) => row.id);
+  const [first] = windowReads(h.requests);
+  expect(first).toMatchObject({ direction: "newer", limit: 10 });
+  expect(first).not.toHaveProperty("since");
+  expect(new Set(ids())).toEqual(
+    new Set(
+      [...replies]
+        .sort((a, b) => a.created_at - b.created_at || b.id.localeCompare(a.id))
+        .slice(0, 10)
+        .map((event) => event.id),
+    ),
+  );
+  expect(view.snapshot()).toMatchObject({
+    status: "ready",
+    root: { id: root.id },
+    canLoadMore: false,
+    canLoadNewer: true,
+  });
+  // A live reply after replies not read yet waits for them.
+  const live = message(author, channel, "live", 100, [
+    ["e", root.id, "", "reply"],
+  ]);
+  replies.push(live);
+  h.traffic.receive([live]);
+  expect(ids()).not.toContain(live.id);
+  while (view.snapshot().canLoadNewer) await view.loadNewer();
+  expect(ids()).toHaveLength(71);
+  expect(ids().at(-1)).toBe(live.id);
+  expect(
+    windowReads(h.requests)
+      .slice(1)
+      .every((f) => f.direction === "newer" && f.since !== undefined),
+  ).toBe(true);
+});
+
+it("opens a read thread after its read time, reading older pages up and newer pages down without a gap or overlap", async () => {
+  const replies = Array.from({ length: 200 }, (_, n) => reply(n));
+  const h = await setup(windowed(replies));
+  const view = h.session.thread(channel, root.id, { from: 50 });
+  cleanup.push(view.dispose);
+  await view.refresh();
+  expect(windowReads(h.requests)[0]).toMatchObject({
+    direction: "newer",
+    since: 50,
+    after_id: "0".repeat(64),
+  });
+  expect(view.snapshot().replies.every((row) => row.createdAt > 50)).toBe(true);
+  expect(view.snapshot()).toMatchObject({
+    canLoadMore: true,
+    canLoadNewer: true,
+  });
+  const before = h.requests.length;
+  await view.loadMore();
+  const older = windowReads(h.requests.slice(before))[0];
+  expect(older).toMatchObject({ until: 50, before_id: "0".repeat(64) });
+  expect(older).not.toHaveProperty("direction");
+  while (view.snapshot().canLoadNewer) await view.loadNewer();
+  while (view.snapshot().canLoadMore) await view.loadMore();
+  const ids = view.snapshot().replies.map((row) => row.id);
+  expect(ids).toHaveLength(200);
+  expect(new Set(ids)).toEqual(new Set(replies.map((event) => event.id)));
+  expect(view.snapshot().canLoadNewer).toBe(false);
+});
+
+it("refreshes the replies read on both sides of where a thread opened, without those deleted while away", async () => {
+  const replies = Array.from({ length: 200 }, (_, n) => reply(n));
+  // The relay leaves a deleted reply out of its pages, and its deletion too
+  // when that names nothing else.
+  const relay = windowed(replies);
+  const h = await setup(relay);
+  const view = h.session.thread(channel, root.id, { from: 50 });
+  cleanup.push(view.dispose);
+  await view.refresh();
+  await view.loadMore();
+  const loaded = view.snapshot().replies.map((row) => row.id);
+  const above = view.snapshot().replies.find((row) => row.createdAt <= 50);
+  const below = view.snapshot().replies.find((row) => row.createdAt > 50);
+  assert.exists(above);
+  assert.exists(below);
+  for (const id of [above.id, below.id])
+    replies.splice(
+      replies.findIndex((event) => event.id === id),
+      1,
+    );
+  const before = h.requests.length;
+  await view.refresh();
+  const reads = windowReads(h.requests.slice(before));
+  expect(reads[0]).toMatchObject({ direction: "newer", since: 50 });
+  expect(reads.at(-1)).toMatchObject({
+    until: 50,
+    before_id: "0".repeat(64),
+  });
+  const shown = view.snapshot().replies.map((row) => row.id);
+  expect(shown).not.toContain(above.id);
+  expect(shown).not.toContain(below.id);
+  expect(shown).toEqual(
+    expect.arrayContaining(
+      loaded.filter((id) => id !== above.id && id !== below.id),
+    ),
+  );
+  expect(view.snapshot()).toMatchObject({
+    status: "ready",
+    canLoadMore: true,
+    canLoadNewer: true,
+  });
+});
+
+it("opens at the newest replies when nothing follows the read time or the relay rejects newer windows", async () => {
+  const replies = Array.from({ length: 70 }, (_, n) => reply(n));
+  const newest = new Set(
+    [...replies]
+      .sort((a, b) => b.created_at - a.created_at || a.id.localeCompare(b.id))
+      .slice(0, 10)
+      .map((event) => event.id),
+  );
+  for (const reject of [false, true]) {
+    const h = await setup(windowed(replies));
+    const answer = h.fetcher.getMockImplementation();
+    assert.exists(answer);
+    if (reject)
+      h.fetcher.mockImplementation(async (url, sent) =>
+        String(sent?.body).includes('"direction":"newer"')
+          ? new Response("{}", { status: 400 })
+          : answer(url, sent),
+      );
+    const view = h.session.thread(channel, root.id, {
+      from: reject ? 20 : 1000,
+    });
+    cleanup.push(view.dispose);
+    await view.refresh();
+    await vi.waitFor(() =>
+      expect(view.snapshot()).toMatchObject({
+        status: "ready",
+        direction: "older",
+        canLoadMore: true,
+      }),
+    );
+    expect(view.snapshot().canLoadNewer).toBeUndefined();
+    expect(new Set(view.snapshot().replies.map((row) => row.id))).toEqual(
+      newest,
+    );
+    expect(windowReads(h.requests).at(-1)).not.toHaveProperty("direction");
+  }
+});
+
+it("opens a legacy walk at the newest replies, with no newer pages to wait for", async () => {
+  const legacy = "legacy";
+  const legacyRoot = message(author, legacy, "root", 1);
+  const replies = [5, 6, 7].map((n) =>
+    message(author, legacy, `reply ${n}`, n, [
+      ["e", legacyRoot.id, "", "reply"],
+    ]),
+  );
+  const h = await setup((f) =>
+    f.ids ? [legacyRoot] : f.thread_cursor === undefined ? replies : [],
+  );
+  h.traffic.receive([legacyRoot, roster(relay, legacy, [viewer.pubkey])]);
+  for (const from of [0, 6]) {
+    const view = h.session.thread(legacy, legacyRoot.id, { from });
+    cleanup.push(view.dispose);
+    await view.refresh();
+    expect(view.snapshot()).toMatchObject({
+      status: "ready",
+      direction: "forward",
+      canLoadNewer: undefined,
+    });
+    expect(view.snapshot().replies.map((row) => row.id)).toEqual(
+      replies.map((row) => row.id),
+    );
+  }
+  expect(h.requests.flat().some((f) => f.thread_cursor !== undefined)).toBe(
+    false,
+  );
+});
+it("stops newer pages at the page limit with the latest still reachable, and forgets them past the memory limit", async () => {
+  const rows: RelayEvent[] = Array.from({ length: 2620 }, (_, n) => ({
+    id: n.toString(16).padStart(64, "0"),
+    pubkey: author.pubkey,
+    created_at: 20 + n,
+    kind: 9,
+    tags: [
+      ["h", channel],
+      ["e", root.id, "", "reply"],
+    ],
+    content: `reply ${n}`,
+    sig: "0".repeat(128),
+    [verifiedSymbol]: true,
+  }));
+  const serve = windowed(rows);
+  const reads: ReadFilter[] = [];
+  const open = (maxEvents?: number) =>
+    createThreadView({
+      channelId: channel,
+      messageId: root.id,
+      relayAuthor: relay.pubkey,
+      from: 0,
+      maxEvents,
+      reader: {
+        read: async (filters) => {
+          reads.push(...filters.filter((f) => f.thread_window));
+          return filters.flatMap(serve);
+        },
+      },
+      seed: root,
+      local: undefined,
+      canAccess: () => true,
+      visible: (events) => events,
+      notify: () => {},
+    });
+  const newerReads = () => reads.filter((f) => f.direction === "newer").length;
+  const capped = open();
+  cleanup.push(capped.view.dispose);
+  await capped.view.refresh();
+  for (let read = 0; read < 60; read++) await capped.view.loadNewer();
+  expect(newerReads()).toBe(50);
+  expect(capped.view.snapshot()).toMatchObject({
+    status: "ready",
+    canLoadNewer: true,
+  });
+  expect(capped.view.snapshot().replies).toHaveLength(10 + 49 * 50);
+  await capped.view.latest();
+  expect(capped.view.snapshot().replies.at(-1)?.id).toBe(rows.at(-1)?.id);
+
+  reads.length = 0;
+  const evicted = open(100);
+  cleanup.push(evicted.view.dispose);
+  await evicted.view.refresh();
+  await evicted.view.loadNewer();
+  await evicted.view.loadNewer();
+  expect(evicted.view.snapshot()).toMatchObject({
+    status: "error",
+    canLoadNewer: undefined,
+  });
+  reads.length = 0;
+  await evicted.view.refresh();
+  expect(reads.length).toBeGreaterThan(0);
+  expect(reads.every((f) => f.direction === undefined)).toBe(true);
+  expect(evicted.view.snapshot().replies.at(-1)?.id).toBe(rows.at(-1)?.id);
+});
+it("jumps from replies read oldest first to the newest replies without keeping the gap between them", async () => {
+  const replies = Array.from({ length: 70 }, (_, n) => reply(n));
+  const h = await setup(windowed(replies));
+  const view = h.session.thread(channel, root.id, { from: 0 });
+  cleanup.push(view.dispose);
+  await view.refresh();
+  await view.loadNewer();
+  expect(view.snapshot().replies).toHaveLength(60);
+  await view.latest();
+  expect(view.snapshot()).toMatchObject({
+    status: "ready",
+    direction: "older",
+    canLoadMore: true,
+  });
+  expect(view.snapshot().canLoadNewer).toBeUndefined();
+  expect(new Set(view.snapshot().replies.map((row) => row.id))).toEqual(
+    new Set(
+      [...replies]
+        .sort((a, b) => b.created_at - a.created_at || a.id.localeCompare(b.id))
+        .slice(0, 10)
+        .map((event) => event.id),
+    ),
+  );
 });
