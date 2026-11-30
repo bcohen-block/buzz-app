@@ -8,6 +8,7 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   useSyncExternalStore,
   type ComponentType,
   type ReactElement,
@@ -20,7 +21,6 @@ import {
   ContextMenuTrigger,
   MenuPopup,
   MenuRoot,
-  MenuTrigger,
 } from "../../shared/design-system/ui/Menu";
 import { IconButton } from "../../shared/design-system/ui/IconButton";
 import type { ChannelSummary, Profile } from "../../features/relay/contracts";
@@ -212,68 +212,109 @@ function ChannelSidebarItemCore({
   const presence = usePresenceStatus(peer ? session.presence : undefined, peer);
   const actions = useRef<HTMLButtonElement>(null);
   const actionsOpen = !!menuAnchor && menuAnchor === actions.current;
+  const actionsMenuOpen = menuOpen && present && actionsOpen;
+  const [actionsMounted, setActionsMounted] = useState(false);
+  if (actionsMenuOpen && !actionsMounted) setActionsMounted(true);
+  const suppressActionsClick = useRef(false);
   const menuLabel = `Actions for ${channel.name}`;
   const channelActions = sidebarHome(channel) === "channels";
+  const rowActionKind =
+    menuEnabled && (channelActions || channel.channelType === "solo")
+      ? channelActions
+        ? ("channel" as const)
+        : ("solo" as const)
+      : undefined;
   // Keep the closing row's items through the popup's exit transition.
   const lastMenuContent = useRef<ReactNode>(undefined);
   useLayoutEffect(() => {
     if (menuContent !== undefined) lastMenuContent.current = menuContent;
   }, [menuContent]);
   const popupContent = menuContent ?? lastMenuContent.current;
-  // The row re-renders on each unread, activity and selection change. Its
-  // closed menu keeps the same element, so React skips the menu's subtree.
+  // Closed rows hold no menu items (even while a context menu opens/closes).
+  const actionsPopupContent = actionsMounted ? popupContent : undefined;
+  // Mount Base UI's MenuRoot/Popup only while this row's Actions menu is open
+  // or exiting; closed rows keep only the trigger button and stay memoized.
   const menuAction = useMemo(
     () =>
-      menuEnabled &&
-      (channelActions || channel.channelType === "solo") && (
-        <MenuRoot
-          open={menuOpen && present && actionsOpen}
-          onOpenChange={(open) => {
-            if (open && sectionKey && actions.current)
-              onOpenMenu?.(channel, sectionKey, actions.current);
-            else if (!open && actionsOpen) onCloseMenu?.();
-          }}
-          onOpenChangeComplete={(open) => {
-            if (!open) onMenuClosed?.(channel.id);
-          }}
-        >
-          <MenuTrigger
+      rowActionKind && (
+        <>
+          <IconButton
             ref={actions}
-            render={(props) => (
-              <IconButton
-                {...props}
-                variant="bare"
-                size="compact"
-                aria-label={menuLabel}
-                data-channel-row-action={channelActions ? "" : undefined}
-                data-solo-row-action={channelActions ? undefined : ""}
-                icon={<DotsThreeIcon size={15} strokeWidth={2.5} />}
-              />
-            )}
-          />
-          <MenuPopup
-            align="end"
+            variant="bare"
+            size="compact"
             aria-label={menuLabel}
-            finalFocus={() => menuFinalFocus?.(channel.id) ?? false}
-          >
-            {popupContent}
-          </MenuPopup>
-        </MenuRoot>
+            aria-haspopup="menu"
+            aria-expanded={actionsMenuOpen}
+            data-channel-row-action={channelActions ? "" : undefined}
+            data-solo-row-action={channelActions ? undefined : ""}
+            icon={<DotsThreeIcon size={15} strokeWidth={2.5} />}
+            onPointerDown={() => {
+              suppressActionsClick.current = actionsMenuOpen;
+            }}
+            onClick={(event) => {
+              event.stopPropagation();
+              if (suppressActionsClick.current) {
+                suppressActionsClick.current = false;
+                return;
+              }
+              if (actionsMenuOpen) onCloseMenu?.();
+              else if (sectionKey && actions.current)
+                onOpenMenu?.(channel, sectionKey, actions.current);
+            }}
+            onKeyDown={(event) => {
+              if (
+                (event.key === "ArrowDown" || event.key === "ArrowUp") &&
+                !actionsMenuOpen &&
+                sectionKey &&
+                actions.current
+              ) {
+                event.preventDefault();
+                onOpenMenu?.(channel, sectionKey, actions.current);
+              }
+            }}
+          />
+          {actionsMounted && (
+            <MenuRoot
+              open={actionsMenuOpen}
+              onOpenChange={(open) => {
+                if (!open && actionsOpen) onCloseMenu?.();
+              }}
+              onOpenChangeComplete={(open) => {
+                if (!open) {
+                  setActionsMounted(false);
+                  if (!menuOpen) lastMenuContent.current = undefined;
+                  onMenuClosed?.(channel.id);
+                }
+              }}
+            >
+              <MenuPopup
+                align="end"
+                anchor={actions.current ?? menuAnchor}
+                aria-label={menuLabel}
+                finalFocus={() => menuFinalFocus?.(channel.id) ?? false}
+              >
+                {actionsPopupContent}
+              </MenuPopup>
+            </MenuRoot>
+          )}
+        </>
       ),
     [
-      menuEnabled,
+      rowActionKind,
       channelActions,
       channel,
       menuOpen,
-      present,
+      actionsMenuOpen,
+      actionsMounted,
       actionsOpen,
+      menuAnchor,
       sectionKey,
       onOpenMenu,
       onCloseMenu,
       onMenuClosed,
       menuLabel,
       menuFinalFocus,
-      popupContent,
+      actionsPopupContent,
     ],
   );
   const Icon = channelIcon(channel);
@@ -292,6 +333,8 @@ function ChannelSidebarItemCore({
         ) : undefined
       }
       menuAction={menuAction}
+      rowActionKind={rowActionKind}
+      actionMenuOpen={actionsMenuOpen}
       sharedDescription={
         onShareChat && channel.channelType === "solo"
           ? soloSharedMarkId(channel.id)

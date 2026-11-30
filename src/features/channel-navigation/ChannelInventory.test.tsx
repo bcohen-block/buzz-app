@@ -3613,16 +3613,34 @@ it("restores focus to the row when its menu closes", async () => {
   );
   await waitFor(() => expect(beta).toHaveFocus());
 
-  // The row's Actions button opens the same items.
-  fireEvent.click(screen.getByRole("button", { name: "Actions for beta" }));
+  // The row's Actions button opens the same items and closes on Escape,
+  // re-click, and keyboard ArrowDown without keeping closed popups mounted.
+  const actionsButton = screen.getByRole("button", {
+    name: "Actions for beta",
+  });
+  expect(actionsButton).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(actionsButton);
   const actions = await screen.findByRole("menu", { name: "Actions for beta" });
+  expect(actionsButton).toHaveAttribute("aria-expanded", "true");
   const item = within(actions).getByRole("menuitem", { name: "Copy link" });
   item.focus();
   fireEvent.keyDown(item, { key: "Escape" });
   await waitFor(() =>
     expect(screen.queryByRole("menu", { name: "Actions for beta" })).toBeNull(),
   );
+  expect(actionsButton).toHaveAttribute("aria-expanded", "false");
   await waitFor(() => expect(beta).toHaveFocus());
+
+  // ArrowDown opens from keyboard focus; clicking the open trigger closes it.
+  actionsButton.focus();
+  fireEvent.keyDown(actionsButton, { key: "ArrowDown" });
+  await screen.findByRole("menu", { name: "Actions for beta" });
+  fireEvent.pointerDown(actionsButton);
+  fireEvent.click(actionsButton);
+  await waitFor(() =>
+    expect(screen.queryByRole("menu", { name: "Actions for beta" })).toBeNull(),
+  );
+  expect(actionsButton).toHaveAttribute("aria-expanded", "false");
 });
 
 it("decorates live host rows and closes menus only when their row is hidden", async () => {
