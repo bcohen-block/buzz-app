@@ -18,6 +18,7 @@ export function FindAccount({
   error,
   onLegacy,
   canFindOnMac = false,
+  lookupFailed = false,
   onSignIn,
   onImport,
   onBack,
@@ -32,6 +33,8 @@ export function FindAccount({
   error?: string | undefined;
   onLegacy: () => void;
   canFindOnMac?: boolean;
+  /** The last check of this Mac failed, so its row offers to check again. */
+  lookupFailed?: boolean;
   /** Absent in a build without a Builderlab sign-in. */
   onSignIn?: (() => void) | undefined;
   onImport: () => void;
@@ -87,7 +90,9 @@ export function FindAccount({
             {!legacy && canFindOnMac && (
               <Choice
                 label={
-                  error ? "Try again" : "Find my Buzz identity on this Mac"
+                  lookupFailed
+                    ? "Try again"
+                    : "Find my Buzz identity on this Mac"
                 }
                 description="If you used Buzz here before, even if you deleted it, Buzz can check this Mac for it and use it to sign you in. Your Mac may ask you to allow access."
                 disabled={busy}

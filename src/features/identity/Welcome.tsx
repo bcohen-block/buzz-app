@@ -1494,6 +1494,7 @@ export function Welcome({
         <FindAccount
           legacy={legacyAvailable}
           canFindOnMac={canFindOnMac}
+          lookupFailed={!!legacyError}
           busy={state.status === "missing" && state.busy}
           signingIn={auth.status === "pending"}
           error={
