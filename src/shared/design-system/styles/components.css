@@ -2401,6 +2401,15 @@
     background: var(--interaction-selected);
     color: var(--navigation-item-text, var(--text-standard));
   }
+  /* A selected avatar keeps the selection fill as a thin ring hugging its
+     artwork, half the tile's padding, rather than a band filling the padding. */
+  .navigation-item[data-variant="avatar"][data-selected] {
+    background: transparent;
+  }
+  .navigation-item[data-variant="avatar"][data-selected] > :first-child {
+    border-radius: var(--radius-pill);
+    box-shadow: 0 0 0 calc(var(--space-1) / 2) var(--interaction-selected);
+  }
 
   /* Route navigation shares flat chrome, not Tabs' focus/tabpanel contract. */
   .chrome-navigation {
