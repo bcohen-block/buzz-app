@@ -1464,6 +1464,89 @@ it("Continue with your Buzz identity while a Let’s find your account sign-in i
   identity.dispose();
 });
 
+it("an Open Buzz link while old Buzz's identity is still coming over starts no sign-in, so nothing links the imported key", async () => {
+  const imported = deferred<string>();
+  const connect = vi.fn(
+    (_signal: AbortSignal, _options: SignInOptions) =>
+      new Promise<Credential>(() => {}),
+  );
+  const bind = vi.fn((_pubkey: string) => Promise.resolve());
+  const { identity, account } = legacyLaunch(
+    Promise.resolve(true),
+    () => imported.promise,
+    connect,
+    unlinkedWith(bind),
+  );
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: RETURNING }));
+  await user.click(await screen.findByRole("button", { name: CONNECT_ROW }));
+  expect(connect).toHaveBeenCalledTimes(1);
+  await user.click(
+    await screen.findByRole("button", {
+      name: /^Continue with your Buzz identity/,
+    }),
+  );
+  expect(invoke).toHaveBeenCalledWith("identity_import_legacy", {});
+  // The earlier verification tab's Open Buzz arrives mid-import.
+  act(() => requestSignIn());
+  await act(settled);
+  expect(connect).toHaveBeenCalledTimes(1);
+  await act(async () => imported.resolve(viewer));
+  expect(await screen.findByText("Signed in")).toBeVisible();
+  expect(connect).toHaveBeenCalledTimes(1);
+  expect(account).not.toHaveBeenCalled();
+  expect(bind).not.toHaveBeenCalled();
+  identity.dispose();
+});
+
+it("Use my private key from Let’s find your account opens the app once the key is in, with no sign-in or setup", async () => {
+  vi.mocked(invoke).mockImplementation((command) => {
+    if (command === "identity_restore") return Promise.resolve(null);
+    if (command === "identity_legacy_available") return Promise.resolve(false);
+    if (command === "identity_import") return Promise.resolve(owned.pubkey);
+    return idleUploader(command);
+  });
+  const connect = vi.fn();
+  const account = vi.fn(unlinked);
+  const identity = createIdentity();
+  const user = userEvent.setup();
+  render(
+    <Welcome
+      identity={identity}
+      communities={noJoin}
+      invites={invites}
+      account={account}
+      connect={connect}
+    >
+      <p>Signed in</p>
+    </Welcome>,
+  );
+  await user.click(await screen.findByRole("button", { name: RETURNING }));
+  await user.click(
+    await screen.findByRole("button", { name: /^Use my private key/ }),
+  );
+  expect(
+    await screen.findByRole("heading", { name: "Enter your private key" }),
+  ).toBeVisible();
+  await user.click(keyField());
+  await user.paste(ownedNsec);
+  await user.click(continueWithKey());
+  expect(invoke).toHaveBeenCalledWith("identity_import", { nsec: ownedNsec });
+  // The communities saved for this key open with the app, not the first-run
+  // Connect form.
+  expect(await screen.findByText("Signed in")).toBeVisible();
+  expect(
+    screen.queryByRole("heading", { name: "Connect to a community" }),
+  ).toBeNull();
+  expect(identity.snapshot()).toEqual({
+    status: "ready",
+    viewer: owned.pubkey,
+  });
+  expect(connect).not.toHaveBeenCalled();
+  expect(account).not.toHaveBeenCalled();
+  identity.dispose();
+});
+
 it.each(["Not now", "Escape"])(
   "%s dismisses the old Buzz offer behind Other options, and nothing is imported",
   async (dismissal) => {
@@ -1925,6 +2008,111 @@ it("I’m new to Buzz, then I’ve used Buzz before, then Back and a community�
   ).toBeVisible();
   expect(commands()).not.toContain("identity_create");
   expect(bind).not.toHaveBeenCalled();
+  identity.dispose();
+});
+
+it("I’m new to Buzz, then Other options while it waits, and a community’s Sign in with Builderlab still asks before making a key for an account with none", async () => {
+  const relay = landingRelay();
+  const connect = vi
+    .fn<(signal: AbortSignal, options: SignInOptions) => Promise<Credential>>()
+    .mockReturnValueOnce(new Promise<Credential>(() => {}))
+    .mockResolvedValue(credential);
+  const bind = vi.fn((_pubkey: string) => Promise.resolve());
+  const identity = createIdentity();
+  const user = userEvent.setup();
+  render(
+    <Welcome
+      identity={identity}
+      communities={noJoin}
+      invites={invites}
+      account={unlinkedWith(bind)}
+      connect={connect}
+    >
+      <p>Signed in</p>
+    </Welcome>,
+  );
+  // Said new, then left for a community's own sign-in before the browser finished.
+  await user.click(await screen.findByRole("button", { name: SIGN_IN }));
+  expect(connect.mock.calls[0]?.[1]).toEqual(createAccount);
+  await user.click(screen.getByRole("button", { name: "Other options" }));
+  expect(connect.mock.calls[0]?.[0].aborted).toBe(true);
+  await user.type(urlField(), "relay.example.com:8443{Enter}");
+  await act(async () => relay.info.resolve());
+  expect(connectChoiceHeading()).toBeVisible();
+  await user.click(connectButton());
+  expect(
+    await screen.findByRole("heading", {
+      name: "No Buzz identity on this account yet",
+    }),
+  ).toBeVisible();
+  expect(commands()).not.toContain("identity_create");
+  expect(bind).not.toHaveBeenCalled();
+  identity.dispose();
+});
+
+it("a sign-in that finishes after Back is clicked on Let’s find your account, before the page changes, starts no setup", async () => {
+  missingKey();
+  const released = deferred<Credential>();
+  const connect = vi.fn(
+    (_signal: AbortSignal, _options: SignInOptions) => released.promise,
+  );
+  const bind = vi.fn((_pubkey: string) => Promise.resolve());
+  const account = vi.fn(unlinkedWith(bind));
+  const identity = createIdentity();
+  const user = userEvent.setup();
+  render(
+    <Welcome
+      identity={identity}
+      communities={noJoin}
+      invites={invites}
+      account={account}
+      connect={connect}
+    >
+      <p>Signed in</p>
+    </Welcome>,
+  );
+  await user.click(await screen.findByRole("button", { name: RETURNING }));
+  await user.click(await screen.findByRole("button", { name: CONNECT_ROW }));
+  expect(connect).toHaveBeenCalledTimes(1);
+  // Hold Back's page change, as a running view transition does.
+  const updates: (() => void)[] = [];
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    media: query,
+    matches: false,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+  Object.defineProperty(document, "startViewTransition", {
+    configurable: true,
+    value: (update: () => void) => {
+      updates.push(update);
+      return {
+        finished: Promise.resolve(),
+        ready: Promise.resolve(),
+        updateCallbackDone: Promise.resolve(),
+        skipTransition: () => {},
+      };
+    },
+  });
+  try {
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    expect(updates).toHaveLength(1);
+    expect(connect.mock.calls[0]?.[0].aborted).toBe(true);
+    await act(async () => released.resolve(credential));
+    await act(settled);
+    expect(account).not.toHaveBeenCalled();
+    act(() => {
+      for (const update of updates.splice(0)) update();
+    });
+  } finally {
+    Reflect.deleteProperty(document, "startViewTransition");
+  }
+  expect(await screen.findByRole("button", { name: RETURNING })).toBeVisible();
+  await act(settled);
+  expect(account).not.toHaveBeenCalled();
+  expect(bind).not.toHaveBeenCalled();
+  expect(commands()).not.toContain("identity_create");
+  expect(identity.snapshot()).toMatchObject({ status: "missing" });
   identity.dispose();
 });
 
@@ -7897,7 +8085,9 @@ it.each([
     );
     const dialog = await screen.findByRole("alertdialog");
     await act(settled);
-    const warning = within(dialog).queryByText(/isn’t backed up/);
+    const warning = within(dialog).queryByText(
+      /^Buzz can’t confirm a backup of this key from this computer\./,
+    );
     if (confirmed) expect(warning).toBeNull();
     else expect(warning).toBeVisible();
     expect(
@@ -9145,48 +9335,41 @@ async function relaunchToUnlinkedAccount(
   await waitFor(() => expect(bind).toHaveBeenCalledWith(viewer));
 }
 
-it.each(["pubkey_already_bound", "identity_already_bound"])(
-  "a device key kgoose refuses with %s asks before replacing it, never offering Try again",
-  async (code) => {
-    anotherKeyOnDevice(false);
+it.each([
+  ["pubkey_already_bound", false],
+  ["identity_already_bound", true],
+] as const)(
+  "a device key kgoose refuses with %s, for an account with no key, offers only another account and keeps the key (backed up: %s)",
+  async (code, backedUp) => {
+    anotherKeyOnDevice(backedUp);
     const identity = createIdentity();
     const user = userEvent.setup();
     await relaunchToUnlinkedAccount(user, identity, code);
-    await expectReplaceQuestion(false);
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "This identity belongs to another account",
+    });
     expect(screen.queryByText("Couldn’t finish setup")).toBeNull();
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    // Nothing to switch to: the account has no identity of its own.
+    expect(
+      within(dialog).queryByRole("button", {
+        name: "Switch to my account’s identity",
+      }),
+    ).toBeNull();
+    const other = within(dialog).getByRole("button", {
+      name: "Use a different account",
+    });
+    await waitFor(() => expect(other).toHaveFocus());
+    await user.click(other);
+    expect(
+      await screen.findByRole("button", { name: SESSION_SIGN_IN }),
+    ).toBeVisible();
     expect(signOuts()).toEqual([]);
-    await copyDeviceKey(user);
-    await user.click(replaceKeyButton());
-    await waitFor(() =>
-      expect(signOuts()).toEqual([
-        ["sign_out", { wipe: false, removeAgents: false }],
-      ]),
-    );
-    expect(localStorage.getItem(AFTER_RESTART)).not.toBeNull();
+    expect(localStorage.getItem(AFTER_RESTART)).toBeNull();
+    expect(identity.snapshot()).toEqual({ status: "ready", viewer });
     identity.dispose();
   },
 );
-
-it("a backed-up device key kgoose refuses as another account's still asks, saying it is backed up, and Cancel keeps it", async () => {
-  anotherKeyOnDevice(true);
-  const identity = createIdentity();
-  const user = userEvent.setup();
-  await relaunchToUnlinkedAccount(user, identity);
-  await expectReplaceQuestion(true);
-  expect(screen.queryByText("Couldn’t finish setup")).toBeNull();
-  await user.click(
-    screen.getByRole("button", { name: "Keep this computer’s identity" }),
-  );
-  expect(
-    await screen.findByRole("button", { name: SESSION_SIGN_IN }),
-  ).toBeVisible();
-  expect(continueWithoutSigningIn()).toBeVisible();
-  expect(signOuts()).toEqual([]);
-  expect(localStorage.getItem(AFTER_RESTART)).toBeNull();
-  expect(identity.snapshot()).toEqual({ status: "ready", viewer });
-  identity.dispose();
-});
 
 it("a sign-in from the landing a failed setup left, whose account has no key, links and backs up the key kept here instead of making a new one", async () => {
   keyOnDevice(viewer, false);

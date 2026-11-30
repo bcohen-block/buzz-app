@@ -41,8 +41,8 @@ export function SwitchConsequences({
       {!backedUp && (
         <>
           <p className="m-0">
-            This computer’s identity isn’t backed up. Copy its private key first
-            and keep it somewhere safe.
+            Buzz can’t confirm a backup of this computer’s identity. Copy its
+            private key first and keep it somewhere safe.
           </p>
           {children}
         </>

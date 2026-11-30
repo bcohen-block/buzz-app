@@ -45,8 +45,10 @@ export function IdentityBadge({
   picture?: string | undefined;
   photoContext?: string | undefined;
   /**
-   * `missing`: read, and not backed up; the card's back holds the way to fix
-   * it, which `backupAction` names.
+   * `missing`: read, and not backed up; `unconfirmed`: this device has no
+   * receipt and no account could be asked, so a backup made elsewhere may
+   * exist. The card's back holds the way to fix either, which `backupAction`
+   * names.
    */
   backup?:
     | "pending"
@@ -54,8 +56,9 @@ export function IdentityBadge({
     | "attention"
     | "running"
     | "missing"
+    | "unconfirmed"
     | undefined;
-  /** The link to the card's back for a `missing` backup. */
+  /** The link to the card's back for a `missing` or `unconfirmed` backup. */
   backupAction?: string | undefined;
   /** Where the backup is, e.g. "your Builderlab account". */
   backupAccount?: string | undefined;
@@ -212,9 +215,12 @@ export function IdentityBadge({
                             Check backup
                           </Button>
                         </span>
-                      ) : backup === "missing" ? (
+                      ) : backup === "missing" || backup === "unconfirmed" ? (
                         <span className={`${styles.backupPill} text-label-sm`}>
-                          Not backed up ·
+                          {backup === "missing"
+                            ? "Not backed up"
+                            : "Backup not confirmed"}{" "}
+                          ·
                           <Button
                             size="inline"
                             variant="link"

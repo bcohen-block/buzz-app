@@ -695,6 +695,14 @@ export function Welcome({
    * your email.
    */
   const resumeSignIn = () => start(false, true);
+  /**
+   * A found community's own sign-in: a fresh one, so only a sign-up and its
+   * resume skip No Buzz identity.
+   */
+  const communitySignIn = () => {
+    intent.current = undefined;
+    void signIn();
+  };
   /** Between pauses nothing runs: no key exists until a choice resumes setup. */
   const pause = (at: SetupPause) =>
     void setup.start([], { status: "paused", at });
@@ -1018,7 +1026,7 @@ export function Welcome({
             host={new URL(finding).host}
             onConnect={() => {
               setup.reset();
-              void signIn();
+              communitySignIn();
             }}
             onImport={() => pause("key-import")}
             onBack={backToLanding}
@@ -1068,9 +1076,12 @@ export function Welcome({
             }}
             onImport={async (nsec) => {
               await importKey(identity, nsec);
-              // A key brought without an account is the self-hosted route.
-              if (!current) void setup.start([]);
-              else
+              // A key brought for a found community joins it; one brought from
+              // Let's find your account opens the app on its saved communities.
+              if (!current) {
+                if (finding) void setup.start([]);
+                else enterApp();
+              } else
                 void setup.start([
                   ...(!linked ? [linkKey(identity, current)] : []),
                   backedUp ? keepBackup(identity) : backupKey(current),
@@ -1107,6 +1118,31 @@ export function Welcome({
           />
         );
       case "replace-key":
+        // Without the account's own key, Builderlab refused this device's key
+        // as another account's: Switch would remove it with nothing to switch
+        // to, so the only way on is another account, keeping the key here.
+        if (!linked)
+          return (
+            <>
+              <SetupProgress label="Signing in…" />
+              <AlertDialog
+                title="This identity belongs to another account"
+                description="This computer’s Buzz identity is connected to a different Builderlab account. Sign in with that account to use it here. Your identity stays on this computer."
+                onClose={switchAccount}
+                initialFocus={keepIdentity}
+                width="onboarding"
+                actions={
+                  <Button
+                    ref={keepIdentity}
+                    variant="prominent"
+                    onClick={switchAccount}
+                  >
+                    Use a different account
+                  </Button>
+                }
+              />
+            </>
+          );
         // Keep leaves this device as it was, signed out of the new account.
         return (
           <>
@@ -1243,6 +1279,9 @@ export function Welcome({
       : () => {
           if (progress.status !== "idle" || (discovering && !auth.error))
             return;
+          // An import owns onboarding until it settles: a sign-in started now
+          // could link the imported key to another account.
+          if (state.status === "missing" && state.busy) return;
           setOtherOptions(false);
           resumeSignIn();
         };
@@ -1385,14 +1424,16 @@ export function Welcome({
    * Leaves the landing for Let's find your account, ending any sign-in under
    * way: an earlier I'm new to Buzz no longer stands.
    */
-  const findAccount = () =>
+  const findAccount = () => {
+    // Fenced before the transition: a sign-in finishing during it can't act.
+    intent.current = "returning";
+    cancels.current++;
+    login.cancel();
     onboardingTransition(() => {
-      intent.current = "returning";
-      cancels.current++;
-      login.cancel();
       setFinding(undefined);
       setFindingAccount(true);
     });
+  };
   if (
     progress.status === "idle" &&
     !auth.error &&
@@ -1421,14 +1462,16 @@ export function Welcome({
             login.cancel();
             pause("key-import");
           }}
-          onBack={() =>
+          onBack={() => {
+            // Fenced on the click, not in the transition: a sign-in finishing
+            // before it runs could otherwise start setup.
+            cancels.current++;
+            login.cancel();
             onboardingTransition(() => {
-              cancels.current++;
-              login.cancel();
               returnFocus.current = "returning";
               setFindingAccount(false);
-            }, true)
-          }
+            }, true);
+          }}
         />
       </WireframeScreen>
     );
@@ -1527,14 +1570,17 @@ export function Welcome({
                     button.focus();
                   }
                 }}
-                onClick={() =>
+                onClick={() => {
+                  // Leaving a sign-up for a community's sign-in: an earlier
+                  // I'm new to Buzz no longer stands.
+                  intent.current = undefined;
+                  cancels.current++;
+                  login.cancel();
                   onboardingTransition(() => {
-                    cancels.current++;
-                    login.cancel();
                     setFinding(undefined);
                     setOtherOptions(true);
-                  })
-                }
+                  });
+                }}
               >
                 Other options
               </Button>
@@ -1711,7 +1757,7 @@ export function Welcome({
             const lookup = ++lookups.current;
             void hostedByThisBuilderlab(found, servers).then((hosted) => {
               if (lookup !== lookups.current) return;
-              if (hosted) void signIn();
+              if (hosted) communitySignIn();
               // Without a Builderlab sign-in, a key is the only way in.
               else pause(connect ? "connect-choice" : "key-import");
             });

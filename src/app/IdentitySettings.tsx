@@ -310,11 +310,21 @@ export function IdentitySettings({
                           : managed
                             ? "attention"
                             : // Only a finished check says it isn't backed
-                              // up; one still to run says nothing yet.
-                              status.status === "waiting" ||
-                                status.status === "complete"
-                              ? "missing"
-                              : "pending"
+                              // up; one still to run, an account read still
+                              // under way, or an account that holds this
+                              // key's backup says nothing. With no account
+                              // signed in, a backup made from another device
+                              // can't be ruled out.
+                              accountBackup.pending ||
+                                accountBackup.key === viewer
+                              ? "pending"
+                              : status.status === "waiting" &&
+                                  status.reason === "no_session"
+                                ? "unconfirmed"
+                                : status.status === "waiting" ||
+                                    status.status === "complete"
+                                  ? "missing"
+                                  : "pending"
               }
               backupAccount={backupAccount}
               backupAction={

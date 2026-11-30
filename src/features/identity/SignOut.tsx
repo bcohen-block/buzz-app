@@ -53,8 +53,9 @@ export function SignOutDialog({
   const [error, setError] = useState("");
   // Asked of the native side, which enforces it; wipe stays off until it answers.
   const [wipeRefusal, setWipeRefusal] = useState<string | null>();
-  // Whether this key has a confirmed backup; unknown until read, and a failed
-  // read is treated as not backed up.
+  // Whether this device confirmed a backup of this key; unknown until read,
+  // and a failed read is treated as unconfirmed. A backup made from another
+  // device leaves no receipt here, so the warning says only what's known.
   const [backedUp, setBackedUp] = useState<boolean>();
   useEffect(() => {
     if (!viewer) return;
@@ -115,9 +116,10 @@ export function SignOutDialog({
     >
       {backedUp === false && (
         <p className="mb-3 text-body text-standard">
-          This key isn’t backed up. Without a copy, you’ll lose access to this
-          identity and its communities for good. Copy your private key and keep
-          it somewhere safe before you remove it.
+          Buzz can’t confirm a backup of this key from this computer. If you
+          haven’t saved it somewhere else, you’ll lose access to this identity
+          and its communities for good. Copy your private key and keep it
+          somewhere safe before you remove it.
         </p>
       )}
       <PrivateKey identity={identity} onInteraction={() => setTouched(true)} />
