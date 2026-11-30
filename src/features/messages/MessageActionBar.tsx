@@ -23,6 +23,7 @@ import {
   QuotesIcon,
 } from "../../shared/design-system/icons";
 import { behindActiveOverlay } from "../../shared/design-system/overlayLayer";
+import { focusMovedAwayFromPopup } from "../../shared/design-system/ui/finalFocus";
 import { IconButton } from "../../shared/design-system/ui/IconButton";
 import {
   ContextMenuRoot,
@@ -326,13 +327,7 @@ function MessageActionBarControls({
         // would move a selected message's focus to its author. Unless the
         // close moved focus elsewhere, the message takes it back itself.
         if (rowRef?.current && target === rowRef.current) {
-          const active = target.ownerDocument.activeElement;
-          if (
-            !active ||
-            active === target.ownerDocument.body ||
-            popupRef.current?.contains(active) ||
-            active.closest('[role="menu"]')
-          )
+          if (!focusMovedAwayFromPopup(popupRef.current, target))
             target.focus({ preventScroll: true });
           return false;
         }
