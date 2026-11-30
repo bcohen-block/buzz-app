@@ -8,7 +8,6 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
-  useState,
   useSyncExternalStore,
   type ComponentType,
   type ReactElement,
@@ -20,7 +19,8 @@ import {
   ContextMenuRoot,
   ContextMenuTrigger,
   MenuPopup,
-  MenuRoot,
+  MenuTrigger,
+  type MenuHandle,
 } from "../../shared/design-system/ui/Menu";
 import { IconButton } from "../../shared/design-system/ui/IconButton";
 import type { ChannelSummary, Profile } from "../../features/relay/contracts";
@@ -104,6 +104,8 @@ type ItemProps = {
     sectionKey: string,
     anchor?: HTMLElement,
   ) => void;
+  actionsMenuHandle?: MenuHandle<unknown> | undefined;
+  actionsMenuOpen?: boolean;
   menuOpen?: boolean;
   menuAnchor?: HTMLElement | undefined;
   /** Only the open row receives content, so closed rows keep equal props. */
@@ -186,6 +188,8 @@ function ChannelSidebarItemCore({
   sectionKey,
   selectFrame: SelectFrame,
   onOpenMenu,
+  actionsMenuHandle,
+  actionsMenuOpen = false,
   menuOpen = false,
   menuAnchor,
   menuContent,
@@ -210,16 +214,13 @@ function ChannelSidebarItemCore({
       ? channel.participants[0]
       : undefined;
   const presence = usePresenceStatus(peer ? session.presence : undefined, peer);
-  const actions = useRef<HTMLButtonElement>(null);
-  const actionsOpen = !!menuAnchor && menuAnchor === actions.current;
-  const actionsMenuOpen = menuOpen && present && actionsOpen;
-  const [actionsMounted, setActionsMounted] = useState(false);
-  if (actionsMenuOpen && !actionsMounted) setActionsMounted(true);
-  const suppressActionsClick = useRef(false);
   const menuLabel = `Actions for ${channel.name}`;
   const channelActions = sidebarHome(channel) === "channels";
   const rowActionKind =
-    menuEnabled && (channelActions || channel.channelType === "solo")
+    menuEnabled &&
+    actionsMenuHandle &&
+    sectionKey &&
+    (channelActions || channel.channelType === "solo")
       ? channelActions
         ? ("channel" as const)
         : ("solo" as const)
@@ -229,92 +230,36 @@ function ChannelSidebarItemCore({
   useLayoutEffect(() => {
     if (menuContent !== undefined) lastMenuContent.current = menuContent;
   }, [menuContent]);
-  const popupContent = menuContent ?? lastMenuContent.current;
-  // Closed rows hold no menu items (even while a context menu opens/closes).
-  const actionsPopupContent = actionsMounted ? popupContent : undefined;
-  // Mount Base UI's MenuRoot/Popup only while this row's Actions menu is open
-  // or exiting; closed rows keep only the trigger button and stay memoized.
+  // Each row keeps only a detached trigger bound to the sidebar's shared
+  // MenuRoot, preserving native keyboard focus without per-row roots/popups.
   const menuAction = useMemo(
     () =>
-      rowActionKind && (
-        <>
-          <IconButton
-            ref={actions}
-            variant="bare"
-            size="compact"
-            aria-label={menuLabel}
-            aria-haspopup="menu"
-            aria-expanded={actionsMenuOpen}
-            data-channel-row-action={channelActions ? "" : undefined}
-            data-solo-row-action={channelActions ? undefined : ""}
-            icon={<DotsThreeIcon size={15} strokeWidth={2.5} />}
-            onPointerDown={() => {
-              suppressActionsClick.current = actionsMenuOpen;
-            }}
-            onClick={(event) => {
-              event.stopPropagation();
-              if (suppressActionsClick.current) {
-                suppressActionsClick.current = false;
-                return;
-              }
-              if (actionsMenuOpen) onCloseMenu?.();
-              else if (sectionKey && actions.current)
-                onOpenMenu?.(channel, sectionKey, actions.current);
-            }}
-            onKeyDown={(event) => {
-              if (
-                (event.key === "ArrowDown" || event.key === "ArrowUp") &&
-                !actionsMenuOpen &&
-                sectionKey &&
-                actions.current
-              ) {
-                event.preventDefault();
-                onOpenMenu?.(channel, sectionKey, actions.current);
-              }
-            }}
-          />
-          {actionsMounted && (
-            <MenuRoot
-              open={actionsMenuOpen}
-              onOpenChange={(open) => {
-                if (!open && actionsOpen) onCloseMenu?.();
-              }}
-              onOpenChangeComplete={(open) => {
-                if (!open) {
-                  setActionsMounted(false);
-                  if (!menuOpen) lastMenuContent.current = undefined;
-                  onMenuClosed?.(channel.id);
-                }
-              }}
-            >
-              <MenuPopup
-                align="end"
-                anchor={actions.current ?? menuAnchor}
-                aria-label={menuLabel}
-                finalFocus={() => menuFinalFocus?.(channel.id) ?? false}
-              >
-                {actionsPopupContent}
-              </MenuPopup>
-            </MenuRoot>
+      rowActionKind &&
+      actionsMenuHandle && (
+        <MenuTrigger
+          handle={actionsMenuHandle}
+          render={(props) => (
+            <IconButton
+              {...props}
+              variant="bare"
+              size="compact"
+              aria-label={menuLabel}
+              data-channel-row-action={channelActions ? "" : undefined}
+              data-solo-row-action={channelActions ? undefined : ""}
+              data-row-action-channel={channel.id}
+              data-row-action-section={sectionKey}
+              icon={<DotsThreeIcon size={15} strokeWidth={2.5} />}
+            />
           )}
-        </>
+        />
       ),
     [
       rowActionKind,
+      actionsMenuHandle,
       channelActions,
-      channel,
-      menuOpen,
-      actionsMenuOpen,
-      actionsMounted,
-      actionsOpen,
-      menuAnchor,
+      channel.id,
       sectionKey,
-      onOpenMenu,
-      onCloseMenu,
-      onMenuClosed,
       menuLabel,
-      menuFinalFocus,
-      actionsPopupContent,
     ],
   );
   const Icon = channelIcon(channel);
@@ -522,7 +467,7 @@ function ChannelSidebarItemCore({
   if (!menuEnabled) return rendered;
   return (
     <ContextMenuRoot
-      open={menuOpen && present && !actionsOpen}
+      open={menuOpen && present}
       onOpenChange={(open) => {
         if (open) {
           if (sectionKey) onOpenMenu?.(channel, sectionKey);
