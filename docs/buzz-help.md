@@ -99,7 +99,8 @@ if that desktop app is up and running.
   account**: continue with an older Buzz identity on this computer, sign in
   with your account, or enter your private key. None of these create a new
   identity, and a sign-in to an account with no identity yet asks before making
-  one. **Other options** joins a community by its address or an invite link.
+  one. **Join with an invite link** joins a community by its invite link or
+  address.
 - **Signed in as.** Join screens and an empty community list show which
   identity you're signed in as. Communities you expected missing? You may be
   signed in with a different identity: **Check your identity** opens

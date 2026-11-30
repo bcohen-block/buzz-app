@@ -453,7 +453,7 @@ export function Welcome({
     useLegacyIdentityOffer(
       identity,
       // Builderlab setup uses old Buzz's identity by itself, so only the
-      // self-hosted route, behind Other options, offers it.
+      // self-hosted route, behind Join with an invite link, offers it.
       otherOptions && !keyLanding && auth.status !== "pending",
     );
   /**
@@ -1449,7 +1449,7 @@ export function Welcome({
           signingIn={auth.status === "pending"}
           error={state.status === "missing" ? state.error : undefined}
           // A successful import lifts the gate with no setup, as old Buzz's
-          // offer behind Other options does. A browser sign-in still waiting
+          // offer behind Join with an invite link does. A browser sign-in still waiting
           // is retired first, so a late reply can't link the imported key.
           onLegacy={() => {
             cancels.current++;
@@ -1582,7 +1582,7 @@ export function Welcome({
                   });
                 }}
               >
-                Other options
+                Join with an invite link
               </Button>
             )}
           </>

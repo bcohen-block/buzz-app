@@ -249,7 +249,7 @@ async function firstRunWithAddress(
     await vi.advanceTimersByTimeAsync(15_000);
   });
   await user.click(
-    await screen.findByRole("button", { name: "Other options" }),
+    await screen.findByRole("button", { name: "Join with an invite link" }),
   );
   await user.type(
     await screen.findByRole("textbox", {
