@@ -291,6 +291,7 @@ export function useFloatingActionBar(
       false;
     const workspaceSelector = "[data-main-workspace], [data-panel-workspace]";
     const workspace = row.closest(workspaceSelector);
+    let workspaces: Element[] | undefined;
     let frame = 0;
     // Overlay state changes only through the attributes and nodes observed below.
     let blocked: boolean | undefined;
@@ -331,7 +332,8 @@ export function useFloatingActionBar(
     // second workspace can cover this one, so skip the hit test without it.
     const covered = (anchor: DOMRect) => {
       if (!workspace) return false;
-      const workspaces = document.querySelectorAll(workspaceSelector);
+      if (!workspaces || workspaces.some((node) => !node.isConnected))
+        workspaces = [...document.querySelectorAll(workspaceSelector)];
       const x = Math.max(
         0,
         Math.min(

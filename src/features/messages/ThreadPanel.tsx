@@ -867,6 +867,57 @@ function ThreadMessages({
   const lineTop = useRef<number | undefined>(undefined);
   // Whether it was the line: only a reader still at a placed line holds it.
   const atLine = useRef(false);
+  const rowsRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLOListElement>(null);
+  const unreadLineRef = useRef<HTMLDivElement>(null);
+  const firstVisibleRow = useCallback(
+    (element: HTMLElement, top: number, listOnly = false) => {
+      const list = listRef.current;
+      if (list && list.getBoundingClientRect().height > 0) {
+        if (!listOnly && rowsRef.current) {
+          for (const child of rowsRef.current.children) {
+            if (child === list) break;
+            if (child instanceof HTMLElement) {
+              if (child.dataset.messageId) {
+                if (child.getBoundingClientRect().bottom > top) return child;
+              } else {
+                for (const row of child.querySelectorAll<HTMLElement>(
+                  "[data-message-id]",
+                )) {
+                  if (row.getBoundingClientRect().bottom > top) return row;
+                }
+              }
+            }
+          }
+        }
+        const children = list.children;
+        let lo = 0;
+        let hi = children.length;
+        while (lo < hi) {
+          const mid = (lo + hi) >>> 1;
+          const item = children[mid];
+          if (item && item.getBoundingClientRect().bottom > top) hi = mid;
+          else lo = mid + 1;
+        }
+        for (let i = lo; i < children.length; i++) {
+          const item = children[i];
+          if (!item) continue;
+          for (const row of item.querySelectorAll<HTMLElement>(
+            "[data-message-id]",
+          )) {
+            if (row.getBoundingClientRect().bottom > top) return row;
+          }
+        }
+        return undefined;
+      }
+      return [
+        ...element.querySelectorAll<HTMLElement>(
+          listOnly ? "ol [data-message-id]" : "[data-message-id]",
+        ),
+      ].find((row) => row.getBoundingClientRect().bottom > top);
+    },
+    [],
+  );
   const resizePosition = useRef<
     | {
         width: number;
@@ -882,12 +933,8 @@ function ThreadMessages({
     const element = scroller.current;
     if (!element || !positioned.current || !element.clientHeight) return;
     const top = element.getBoundingClientRect().top;
-    const row = [
-      ...element.querySelectorAll<HTMLElement>("[data-message-id]"),
-    ].find((row) => row.getBoundingClientRect().bottom > top);
-    const line = element.querySelector<HTMLElement>(
-      "[data-new-messages-boundary]",
-    );
+    const row = firstVisibleRow(element, top);
+    const line = unreadLineRef.current;
     resizePosition.current = {
       width: element.clientWidth,
       height: element.clientHeight,
@@ -903,7 +950,7 @@ function ThreadMessages({
         : {}),
       ...(line ? { line: line.getBoundingClientRect().top - top } : {}),
     };
-  }, []);
+  }, [firstVisibleRow]);
   const jumpingToLatest = useRef(false);
   const jumpTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
@@ -955,6 +1002,7 @@ function ThreadMessages({
         top: number;
         ancestors: readonly string[];
         following: boolean;
+        element?: HTMLElement | undefined;
       }
     | undefined
   >(undefined);
@@ -2184,7 +2232,11 @@ function ThreadMessages({
           data-layout={continuation ? "continuation" : "thread"}
         >
           {!parent && row.id === lineRow && (
-            <div className={styles.newMessages} data-new-messages-boundary>
+            <div
+              ref={unreadLineRef}
+              className={styles.newMessages}
+              data-new-messages-boundary
+            >
               <hr className="sr-only select-none" aria-label="New messages" />
               <span className="select-none" aria-hidden="true">
                 New messages
@@ -2279,7 +2331,7 @@ function ThreadMessages({
             }}
           >
             {expanded.has(row.id) && (
-              <ol className={styles.threadList}>
+              <ol ref={listRef} className={styles.threadList}>
                 {renderReplies(row.id, depth + 1)}
               </ol>
             )}
@@ -2313,12 +2365,10 @@ function ThreadMessages({
   );
   const captureOlderAnchor = (element: HTMLElement, following = false) => {
     follow.current &&= following;
-    const row = [
-      ...element.querySelectorAll<HTMLElement>("ol [data-message-id]"),
-    ].find(
-      (row) =>
-        row.getBoundingClientRect().bottom >
-        element.getBoundingClientRect().top,
+    const row = firstVisibleRow(
+      element,
+      element.getBoundingClientRect().top,
+      true,
     );
     olderAnchor.current = row?.dataset.messageId
       ? {
@@ -2326,6 +2376,7 @@ function ThreadMessages({
           top: contentTop(row),
           ancestors: tree.ancestors(row.dataset.messageId),
           following,
+          element: row,
         }
       : undefined;
   };
@@ -2506,10 +2557,16 @@ function ThreadMessages({
             const element = event.currentTarget;
             if (olderAnchor.current) {
               const anchor = olderAnchor.current;
-              const row = [
-                ...element.querySelectorAll<HTMLElement>("[data-message-id]"),
-              ].find((row) => row.dataset.messageId === anchor.id);
-              if (row) anchor.top = contentTop(row);
+              const row =
+                anchor.element && element.contains(anchor.element)
+                  ? anchor.element
+                  : element.querySelector<HTMLElement>(
+                      `[data-message-id="${anchor.id}"]`,
+                    );
+              if (row) {
+                anchor.element = row;
+                anchor.top = contentTop(row);
+              }
             }
             // A browser-generated scroll during reflow must not replace the
             // reading intent before ResizeObserver has corrected the new geometry.
@@ -2587,6 +2644,7 @@ function ThreadMessages({
           />
           <MessageContextMenus>
             <div
+              ref={rowsRef}
               data-thread-rows=""
               data-activity-history-scope=""
               inert={positioning}
