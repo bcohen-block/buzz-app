@@ -15,6 +15,7 @@ import {
   introducesInlineThreads,
 } from "../../features/messages/InlineThreadIntro";
 import { LayerReader } from "../../features/messages/LayerReader";
+import type { PageNavigation } from "../../features/navigation/service";
 import type { ChannelSummary } from "../../features/relay/contracts";
 import type { RelaySession } from "../../features/relay/session";
 import type { Seen } from "../../features/seen/service";
@@ -40,6 +41,8 @@ export function InlineThreadSheet({
   channel,
   rootId,
   messageId,
+  navigation,
+  onRetryNavigation,
   tall,
   seen,
   close,
@@ -50,8 +53,13 @@ export function InlineThreadSheet({
   /** The open conversation, which may still be listed from saved membership. */
   channel: ChannelSummary;
   rootId: string;
-  /** The reply a link named, which the thread opens at. */
+  /** The reply (or provisional bare message) a link named, which the thread
+   * opens at. */
   messageId?: string | undefined;
+  /** The current route's request when this inline thread owns its settlement. */
+  navigation?: PageNavigation | undefined;
+  /** Retry a failed routed opening with fresh navigation authority. */
+  onRetryNavigation?: (() => void) | undefined;
   /** A layer sits over it: it grows to fit that layer until it closes. */
   tall: boolean;
   /** Records that the viewer has been shown the intro. */
@@ -120,8 +128,11 @@ export function InlineThreadSheet({
               <ComposerScopeProvider rootId={rootId}>
                 <ConversationThread
                   messageId={messageId ?? rootId}
+                  retainThread
                   revealSelected={messageId !== undefined}
                   focusRequest={focusRequest}
+                  navigation={navigation}
+                  onRetryNavigation={onRetryNavigation}
                   onResolvedRoot={onResolvedRoot}
                 />
                 <LayerReader channelId={confirmed.id} />

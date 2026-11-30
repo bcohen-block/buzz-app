@@ -355,12 +355,12 @@ function RetainedThreadPanel(props: ThreadPanelProps) {
       const prior = current.current;
       if (
         prior &&
-        !navigation &&
         prior.messageId === messageId &&
         prior.revealRequest === revealRequest &&
-        !retrying.current
+        !retrying.current &&
+        (!navigation || prior.navigation?.signal === navigation.signal)
       ) {
-        const next = { ...prior, navigation: undefined, unreadRequest };
+        const next = { ...prior, navigation, unreadRequest };
         current.current = next;
         setOpening(next);
         return;
@@ -631,7 +631,7 @@ function ThreadMessages({
   replyRequest,
   focusRequest,
   autoFocus,
-  active,
+  active = true,
   shown: composerShown,
   revealSelected,
   revealFocus,
