@@ -275,6 +275,7 @@ function MessageActionBarControls({
     useRef<ReturnType<typeof captureSelectedQuote>>(undefined);
   const ownTrigger = useRef<HTMLButtonElement>(null);
   const trigger = menuTriggerRef ?? ownTrigger;
+  const popupRef = useRef<HTMLDivElement | null>(null);
   /** A menu item closes, so a toast naming `label` confirms its copy. The
    * toolbar's Copy link stays in view and passes no label: its own icon shows
    * the copy. A refusal raises a toast either way. */
@@ -308,6 +309,9 @@ function MessageActionBarControls({
   };
   const popup = (
     <MenuPopup
+      ref={(element) => {
+        if (element) popupRef.current = element;
+      }}
       align={children ? "start" : "end"}
       anchor={contextAnchor}
       data-message-id={messageId}
@@ -321,12 +325,13 @@ function MessageActionBarControls({
         // Base UI refines a landing to its first tabbable descendant, which
         // would move a selected message's focus to its author. Unless the
         // close moved focus elsewhere, the message takes it back itself.
-        const active = target.ownerDocument.activeElement;
-        if (target.matches("[data-message-id] > [data-layout]")) {
+        if (rowRef?.current && target === rowRef.current) {
+          const active = target.ownerDocument.activeElement;
           if (
             !active ||
             active === target.ownerDocument.body ||
-            active.closest(".buzz-menu-popup")
+            popupRef.current?.contains(active) ||
+            active.closest('[role="menu"]')
           )
             target.focus({ preventScroll: true });
           return false;

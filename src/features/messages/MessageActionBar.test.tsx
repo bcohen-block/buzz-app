@@ -985,6 +985,7 @@ it("drops a row's queued Forward when the row goes before its list's menu closes
 
 it("opens a list's menu from the keyboard and keeps its focus in the list", async () => {
   const focused = vi.fn();
+  const rowRef = { current: null as HTMLDivElement | null };
   render(
     <MessageContextMenus>
       {/* biome-ignore lint/a11y/noStaticElementInteractions: Observes focus within the list, as the timeline does. */}
@@ -1000,12 +1001,13 @@ it("opens a list's menu from the keyboard and keeps its focus in the list", asyn
         <button type="button">Jump to latest</button>
         <MessageActionBar
           withToolbar
+          rowRef={rowRef}
           messageId="a"
           copyText={() => "a"}
           overflowItems={<MenuItem>Edit a</MenuItem>}
         >
           <div data-message-id="a">
-            <div data-layout="timeline" tabIndex={-1} data-testid="message a">
+            <div ref={rowRef} tabIndex={-1} data-testid="message a">
               <button type="button">Open a</button>
             </div>
           </div>
