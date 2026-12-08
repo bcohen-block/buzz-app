@@ -1,5 +1,6 @@
 import type { ArtifactSummaryReader } from "../relay/artifact-summaries";
 import type { PublishOptions } from "../../buzz-mcp/client";
+import type { MemoryDelete, MemoryWrite } from "../../buzz-mcp/memory-write";
 import type {
   AgentModelSettings,
   AgentModelSettingsContext,
@@ -1716,6 +1717,27 @@ export type Agents = {
    * device only while such a plugin is on; with none, it is off for every
    * agent. */
   controlAttention(): void;
+  /** Says the calling plugin lets the owner edit memory in the Memory tab.
+   * While no such plugin is on, memory is read-only in the app. */
+  allowMemoryEditing(): void;
+  /** Whether the owner can edit this agent's memory here now: a plugin
+   * allows it and the agent's key is on this device. */
+  memoryEditable(agent: Agent): boolean;
+  /** Writes memory entry `slug` as the agent: creates it without `expected`,
+   * otherwise replaces it only while it is at version `expected`. */
+  writeMemory(
+    agent: Agent,
+    slug: string,
+    body: string,
+    expected: string | undefined,
+  ): Promise<MemoryWrite>;
+  /** Deletes `mem/` entry `slug` as the agent, only while it is at version
+   * `expected`. */
+  deleteMemory(
+    agent: Agent,
+    slug: string,
+    expected: string,
+  ): Promise<MemoryDelete>;
   /** Adds a tool to every agent session in the app, beside the Buzz tools.
    * The tool acts as the agent, like the rest of a trusted plugin's code
    * acts as its owner. A session lists

@@ -49,6 +49,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Context } from "@deepseek-ai/cordis";
+import { memoryVersion } from "../../buzz-mcp/memory-write";
 import { schnorr } from "@noble/curves/secp256k1.js";
 import { npubEncode } from "nostr-tools/nip19";
 import { bytesToHex } from "nostr-tools/utils";
@@ -8490,6 +8491,60 @@ it("keeps core memory an agent writes through its handle, and refreshes it when 
   await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(reads + 1));
   await settle();
   await expect(service.core(bot)).resolves.toBe("after");
+});
+
+/** Turns on a plugin that allows memory editing, as Memory editing does. */
+const allowMemoryEditing = (ctx: Context) =>
+  ctx
+    .extend({
+      pluginOwner: Object.freeze({
+        id: "buzz.memory-editing",
+        revision: "one",
+      }),
+    })
+    .plugin({
+      inject: ["agents"],
+      apply: (scope: Context) => scope.agents.allowMemoryEditing(),
+    });
+
+it("lets the owner edit a local agent's memory only while a plugin allows it, as the agent", async () => {
+  const { service, native, memories, ctx } = await setup();
+  await service.create({ type: "example/echo", name: "Echo" });
+  const agent = service.snapshot().agents.find((item) => item.pubkey === bot);
+  if (!agent) throw new Error("No agent");
+  // As the community keeps the agent's write.
+  native.remember.mockImplementation(async (member, slug, body) => {
+    if (slug === "core" && body !== null) memories.set(member.pubkey, body);
+    return event("written", { pubkey: member.pubkey });
+  });
+  memories.set(bot, "before");
+  await expect(service.core(bot)).resolves.toBe("before");
+  const expected = await memoryVersion("before");
+  // Read-only without a plugin that allows editing.
+  expect(service.memoryEditable(agent)).toBe(false);
+  expect(() => service.writeMemory(agent, "core", "after", expected)).toThrow(
+    "Memory editing is off for this agent.",
+  );
+  const editing = allowMemoryEditing(ctx);
+  await editing;
+  expect(service.memoryEditable(agent)).toBe(true);
+  await expect(
+    service.writeMemory(agent, "core", "after", expected),
+  ).resolves.toEqual({ saved: true, version: await memoryVersion("after") });
+  expect(native.remember).toHaveBeenCalledWith(
+    { pubkey: bot, relay: agent.relay },
+    "core",
+    "after",
+    0,
+  );
+  // The next run starts with the owner's text, with no read.
+  await expect(service.core(bot)).resolves.toBe("after");
+  // Nothing the owner never saw is replaced.
+  await expect(
+    service.writeMemory(agent, "core", "stale", expected),
+  ).resolves.toEqual({ saved: false, problem: "changed" });
+  await editing.dispose();
+  expect(service.memoryEditable(agent)).toBe(false);
 });
 
 it("refreshes core memory when a standalone turn ends, without holding the next one on that read", async () => {

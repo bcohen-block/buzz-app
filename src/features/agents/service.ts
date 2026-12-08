@@ -33,6 +33,12 @@ import {
 } from "./attention-spend";
 import { appClient, readFile } from "../../buzz-mcp/app-client";
 import { respond } from "../../buzz-mcp/rpc";
+import { memorySlug } from "./memory";
+import {
+  deleteMemory,
+  type MemoryStore,
+  writeMemory,
+} from "../../buzz-mcp/memory-write";
 import type { ExternalScope } from "./external-connection";
 import { externalMcpEnabled } from "./external-connection";
 import { connectMcp } from "../../buzz-mcp/connection";
@@ -489,6 +495,8 @@ function defaults(pubkey: string, type: RegisteredAgentType) {
 }
 /** How long the classifier waits for a reply's parent before it goes on. */
 const PARENT_LOOKUP_MS = 5_000;
+/** How long each read of an owner's memory edit may take. */
+const MEMORY_EDIT_TIMEOUT_MS = 30_000;
 const message = (error: unknown) =>
   String(error instanceof Error ? error.message : error);
 /** The one of `items` whose id or exact name is `target`. */
@@ -815,6 +823,7 @@ export class AgentsService extends Service implements Agents {
   private readonly avatarSourceContributions;
   private sortedAvatarSources: readonly RegisteredAgentAvatarSource[] = [];
   private readonly attentionControls;
+  private readonly memoryEditors;
   private readonly addedTools;
   private readonly operationNames = new Set<string>();
   private readonly addedInstructions;
@@ -1007,6 +1016,7 @@ export class AgentsService extends Service implements Agents {
     this.avatarSourceContributions =
       createContributions<AgentAvatarSource>(ctx);
     this.attentionControls = createContributions<{ id: string }>(ctx);
+    this.memoryEditors = createContributions<{ id: string }>(ctx);
     this.addedTools = createContributions<AddedTool & { id: string }>(ctx);
     this.addedInstructions = createContributions<AgentInstructions>(ctx);
     this.attentionSources = createContributions<AttentionProducer>(ctx);
@@ -1761,6 +1771,12 @@ export class AgentsService extends Service implements Agents {
           this.update();
           this.notify();
         }),
+        // A new state object, so Memory tabs asking `memoryEditable` render
+        // again.
+        this.memoryEditors.subscribe(() => {
+          this.state = Object.freeze({ ...this.state });
+          this.notify();
+        }),
         // Startup's end lets agents on Automatic follow their harness.
         this.ctx.pluginStatus.subscribe(() => {
           for (const identity of this.identities)
@@ -1966,6 +1982,55 @@ export class AgentsService extends Service implements Agents {
   avatarSources = () => this.sortedAvatarSources;
   controlAttention() {
     this.attentionControls.register(this.ctx, { id: "attention" });
+  }
+  allowMemoryEditing() {
+    this.memoryEditors.register(this.ctx, { id: "memory-editing" });
+  }
+  memoryEditable(agent: Agent) {
+    return (
+      !!this.native &&
+      this.memoryEditors.snapshot().length > 0 &&
+      this.agent(agent.key)?.place === "here"
+    );
+  }
+  writeMemory(
+    agent: Agent,
+    slug: string,
+    body: string,
+    expected: string | undefined,
+  ) {
+    if (!memorySlug(slug)) throw new Error(`Bad memory name ${slug}`);
+    return writeMemory(this.memoryStore(agent), slug, body, expected);
+  }
+  deleteMemory(agent: Agent, slug: string, expected: string) {
+    if (!memorySlug(slug)) throw new Error(`Bad memory name ${slug}`);
+    return deleteMemory(this.memoryStore(agent), slug, expected);
+  }
+  /** The owner's guarded access to a local agent's memory, written with the
+   * agent's key as its own tools write it. */
+  private memoryStore(agent: Agent): MemoryStore {
+    const { native } = this;
+    if (!native || !this.memoryEditable(agent))
+      throw new Error("Memory editing is off for this agent.");
+    const { key, pubkey, relay } = agent;
+    return {
+      memories: (slug, strong) => {
+        const reads = ownerReads(this.relay(key), pubkey);
+        if (!reads)
+          throw new Error("Memory can be edited once Buzz is connected.");
+        return reads.memoryListing(
+          AbortSignal.timeout(MEMORY_EDIT_TIMEOUT_MS),
+          slug,
+          strong,
+        );
+      },
+      remember: async (slug, body, after) => {
+        await native.remember({ pubkey, relay }, slug, body, after);
+        // Runs started from now see the owner's `core`, as after the
+        // agent's own write.
+        this.coreMemory.wrote(key, slug, body);
+      },
+    };
   }
   /** The plugin `recommend` asks this launch, once it has called. */
   private recommendSource?: Readonly<{
