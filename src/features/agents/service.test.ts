@@ -8547,6 +8547,29 @@ it("lets the owner edit a local agent's memory only while a plugin allows it, as
   expect(service.memoryEditable(agent)).toBe(false);
 });
 
+it("edits memory only for an agent this device holds, whatever the caller says", async () => {
+  const { service, native, ctx } = await setup();
+  await service.create({ type: "example/echo", name: "Echo" });
+  const agent = service.snapshot().agents.find((item) => item.pubkey === bot);
+  if (!agent) throw new Error("No agent");
+  await allowMemoryEditing(ctx);
+  // An agent the service doesn't run here, though it claims to be local.
+  const stranger = { ...agent, key: "f".repeat(64), pubkey: "f".repeat(64) };
+  expect(service.memoryEditable(stranger)).toBe(false);
+  expect(() => service.writeMemory(stranger, "core", "x", undefined)).toThrow(
+    "Memory editing is off for this agent.",
+  );
+  // Names outside NIP-AE's grammar, and deleting core, are refused before
+  // anything is read or signed.
+  expect(() => service.writeMemory(agent, "Notes", "x", undefined)).toThrow(
+    "Bad memory name Notes",
+  );
+  await expect(
+    service.deleteMemory(agent, "core", "0".repeat(16)),
+  ).resolves.toEqual({ deleted: false, problem: "core" });
+  expect(native.remember).not.toHaveBeenCalled();
+});
+
 it("refreshes core memory when a standalone turn ends, without holding the next one on that read", async () => {
   vi.useFakeTimers({ now: 1_000_000 });
   const memory: (string | null | undefined)[] = [];
