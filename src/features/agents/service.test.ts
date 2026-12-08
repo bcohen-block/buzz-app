@@ -8547,6 +8547,32 @@ it("lets the owner edit a local agent's memory only while a plugin allows it, as
   expect(service.memoryEditable(agent)).toBe(false);
 });
 
+it("keeps a hosted agent's memory read-only, as its key isn't on this device", async () => {
+  const { service, plugin, native, ctx } = await setup();
+  plugin.agents.register(cloud().type);
+  const agent = await service.create({ type: "example/cloud", name: "Sky" });
+  expect(agent).toMatchObject({ pubkey: hostedKey, place: "hosted" });
+  await allowMemoryEditing(ctx);
+  expect(service.memoryEditable(agent)).toBe(false);
+  expect(() => service.writeMemory(agent, "core", "x", undefined)).toThrow(
+    "Memory editing is off for this agent.",
+  );
+  expect(native.remember).not.toHaveBeenCalled();
+});
+
+it("writes no memory while its community is disconnected", async () => {
+  const { service, native, ctx, fail } = await setup();
+  await service.create({ type: "example/echo", name: "Echo" });
+  const agent = service.snapshot().agents.find((item) => item.pubkey === bot);
+  if (!agent) throw new Error("No agent");
+  await allowMemoryEditing(ctx);
+  fail();
+  await expect(
+    service.writeMemory(agent, "core", "x", undefined),
+  ).rejects.toThrow("Memory can be edited once Buzz is connected.");
+  expect(native.remember).not.toHaveBeenCalled();
+});
+
 it("edits memory only for an agent this device holds, whatever the caller says", async () => {
   const { service, native, ctx } = await setup();
   await service.create({ type: "example/echo", name: "Echo" });

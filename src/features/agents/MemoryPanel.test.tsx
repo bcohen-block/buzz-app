@@ -1153,3 +1153,24 @@ it("keeps the delete open and explains when the agent changed the memory since",
   ).toBeInTheDocument();
   expect(confirm).toBeInTheDocument();
 });
+
+it("shows why a save failed and keeps the owner's draft to try again", async () => {
+  const user = userEvent.setup();
+  const editor = editing(async () => {
+    throw new Error("Memory can be edited once Buzz is connected.");
+  });
+  setup(listed, undefined, undefined, editor);
+  await user.click(await screen.findByRole("button", { name: "mem/notes" }));
+  await user.click(await screen.findByRole("button", { name: "Edit" }));
+  const dialog = await screen.findByRole("dialog", { name: "Edit mem/notes" });
+  const text = within(dialog).getByRole("textbox", { name: "Memory" });
+  await user.type(text, "!");
+  await user.click(within(dialog).getByRole("button", { name: "Save" }));
+  expect(
+    await within(dialog).findByText(
+      "Memory can be edited once Buzz is connected.",
+    ),
+  ).toBeInTheDocument();
+  expect(text).toHaveValue("Cold detail.!");
+  expect(within(dialog).getByRole("button", { name: "Save" })).toBeEnabled();
+});
