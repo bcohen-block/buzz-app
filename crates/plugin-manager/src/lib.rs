@@ -864,6 +864,10 @@ fn bundled_manifests_for(gateway: Option<&gateway::Native>) -> Vec<Manifest> {
         .expect("smart routing manifest"),
         serde_json::from_str(include_str!("../../../src/bundled/bitties/manifest.json"))
             .expect("bitties manifest"),
+        serde_json::from_str(include_str!(
+            "../../../src/bundled/memory-editing/manifest.json"
+        ))
+        .expect("memory editing manifest"),
         serde_json::from_str(include_str!("../../../src/bundled/typesafe/manifest.json"))
             .expect("typesafe manifest"),
         serde_json::from_str(include_str!(

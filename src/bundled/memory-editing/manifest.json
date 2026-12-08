@@ -1,0 +1,9 @@
+{
+  "id": "buzz.memory-editing",
+  "name": "Memory editing",
+  "apiVersion": 1,
+  "description": "Experimental. Edit, add and delete the memory of agents on this device in an agent's Memory tab. Your changes are saved as the agent, as if it wrote them.",
+  "discovery": {
+    "category": "agent-tools"
+  }
+}
