@@ -72,7 +72,6 @@ import * as pluginDevelopment from "./plugin-development";
 import performanceDiagnosticsManifest from "./performance-diagnostics/manifest.json";
 
 import bittiesManifest from "./bitties/manifest.json";
-import memoryEditingManifest from "./memory-editing/manifest.json";
 import docsManifest from "./docs/manifest.json";
 import smartRoutingManifest from "./smart-routing/manifest.json";
 
@@ -105,12 +104,6 @@ export const bundledPlugins: readonly BundledPlugin[] = [
     manifest: { ...bittiesManifest, apiVersion: 1 },
     load: () => import("./bitties"),
     // Opt-in: turning it on adds a Bitties tab to the avatar picker.
-    enabledByDefault: false,
-  },
-  {
-    manifest: { ...memoryEditingManifest, apiVersion: 1 },
-    load: () => import("./memory-editing"),
-    // Experimental: turning it on lets the owner edit local agents' memory.
     enabledByDefault: false,
   },
   {

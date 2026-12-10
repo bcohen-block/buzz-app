@@ -1,6 +1,6 @@
-// The owner's memory edits, shown in the Memory tab only while a plugin such
-// as Memory editing allows them. Each save replaces only the text the owner
-// was shown, so an edit never silently undoes what the agent wrote since.
+// The owner's memory edits, shown in the Memory tab for an agent whose key is
+// on this device. Each save replaces only the text the owner was shown, so an
+// edit never silently undoes what the agent wrote since.
 import { useId, useState } from "react";
 import {
   memoryVersion,

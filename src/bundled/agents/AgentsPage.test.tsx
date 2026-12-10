@@ -533,7 +533,6 @@ function setup(
         : [],
     registerTab: () => {},
     controlAttention: () => {},
-    allowMemoryEditing: () => {},
     memoryEditable: () => false,
     writeMemory: async () => ({ saved: false, problem: "unreadable" }),
     deleteMemory: async () => ({ deleted: false, problem: "unreadable" }),

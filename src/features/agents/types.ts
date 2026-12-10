@@ -1717,11 +1717,8 @@ export type Agents = {
    * device only while such a plugin is on; with none, it is off for every
    * agent. */
   controlAttention(): void;
-  /** Says the calling plugin lets the owner edit memory in the Memory tab.
-   * While no such plugin is on, memory is read-only in the app. */
-  allowMemoryEditing(): void;
-  /** Whether the owner can edit this agent's memory here now: a plugin
-   * allows it and the agent's key is on this device. */
+  /** Whether the owner can edit this agent's memory here: its key is on
+   * this device. A hosted agent's memory is read-only. */
   memoryEditable(agent: Agent): boolean;
   /** Bundled plugins only: writes memory entry `slug` as the agent, for the
    * Memory tab. Creates it without `expected`, otherwise replaces it only

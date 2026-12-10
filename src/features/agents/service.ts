@@ -823,7 +823,6 @@ export class AgentsService extends Service implements Agents {
   private readonly avatarSourceContributions;
   private sortedAvatarSources: readonly RegisteredAgentAvatarSource[] = [];
   private readonly attentionControls;
-  private readonly memoryEditors;
   private readonly addedTools;
   private readonly operationNames = new Set<string>();
   private readonly addedInstructions;
@@ -1016,7 +1015,6 @@ export class AgentsService extends Service implements Agents {
     this.avatarSourceContributions =
       createContributions<AgentAvatarSource>(ctx);
     this.attentionControls = createContributions<{ id: string }>(ctx);
-    this.memoryEditors = createContributions<{ id: string }>(ctx);
     this.addedTools = createContributions<AddedTool & { id: string }>(ctx);
     this.addedInstructions = createContributions<AgentInstructions>(ctx);
     this.attentionSources = createContributions<AttentionProducer>(ctx);
@@ -1771,12 +1769,6 @@ export class AgentsService extends Service implements Agents {
           this.update();
           this.notify();
         }),
-        // A new state object, so Memory tabs asking `memoryEditable` render
-        // again.
-        this.memoryEditors.subscribe(() => {
-          this.state = Object.freeze({ ...this.state });
-          this.notify();
-        }),
         // Startup's end lets agents on Automatic follow their harness.
         this.ctx.pluginStatus.subscribe(() => {
           for (const identity of this.identities)
@@ -1983,15 +1975,8 @@ export class AgentsService extends Service implements Agents {
   controlAttention() {
     this.attentionControls.register(this.ctx, { id: "attention" });
   }
-  allowMemoryEditing() {
-    this.memoryEditors.register(this.ctx, { id: "memory-editing" });
-  }
   memoryEditable(agent: Agent) {
-    return (
-      !!this.native &&
-      this.memoryEditors.snapshot().length > 0 &&
-      this.agent(agent.key)?.place === "here"
-    );
+    return !!this.native && this.agent(agent.key)?.place === "here";
   }
   writeMemory(
     agent: Agent,
@@ -2016,7 +2001,7 @@ export class AgentsService extends Service implements Agents {
     // passed the check is the one that reads and signs.
     const held = this.memoryEditable(agent) ? this.agent(agent.key) : undefined;
     if (!native || !held)
-      throw new Error("Memory editing is off for this agent.");
+      throw new Error("This agent's memory can't be edited here.");
     const { key, pubkey, relay } = held;
     return {
       memories: (slug, strong) => {

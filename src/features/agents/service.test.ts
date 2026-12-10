@@ -8501,21 +8501,7 @@ const bundledAgents = (ctx: Context) =>
     ),
   }).agents;
 
-/** Turns on a plugin that allows memory editing, as Memory editing does. */
-const allowMemoryEditing = (ctx: Context) =>
-  ctx
-    .extend({
-      pluginOwner: Object.freeze({
-        id: "buzz.memory-editing",
-        revision: "one",
-      }),
-    })
-    .plugin({
-      inject: ["agents"],
-      apply: (scope: Context) => scope.agents.allowMemoryEditing(),
-    });
-
-it("lets the owner edit a local agent's memory only while a plugin allows it, as the agent", async () => {
+it("lets the owner edit a local agent's memory, as the agent", async () => {
   const { service, native, memories, ctx } = await setup();
   const pages = bundledAgents(ctx);
   await service.create({ type: "example/echo", name: "Echo" });
@@ -8529,13 +8515,6 @@ it("lets the owner edit a local agent's memory only while a plugin allows it, as
   memories.set(bot, "before");
   await expect(service.core(bot)).resolves.toBe("before");
   const expected = await memoryVersion("before");
-  // Read-only without a plugin that allows editing.
-  expect(service.memoryEditable(agent)).toBe(false);
-  expect(() => pages.writeMemory(agent, "core", "after", expected)).toThrow(
-    "Memory editing is off for this agent.",
-  );
-  const editing = allowMemoryEditing(ctx);
-  await editing;
   expect(service.memoryEditable(agent)).toBe(true);
   await expect(
     pages.writeMemory(agent, "core", "after", expected),
@@ -8552,8 +8531,6 @@ it("lets the owner edit a local agent's memory only while a plugin allows it, as
   await expect(
     pages.writeMemory(agent, "core", "stale", expected),
   ).resolves.toEqual({ saved: false, problem: "changed" });
-  await editing.dispose();
-  expect(service.memoryEditable(agent)).toBe(false);
 });
 
 it("keeps a hosted agent's memory read-only, as its key isn't on this device", async () => {
@@ -8562,10 +8539,9 @@ it("keeps a hosted agent's memory read-only, as its key isn't on this device", a
   plugin.agents.register(cloud().type);
   const agent = await service.create({ type: "example/cloud", name: "Sky" });
   expect(agent).toMatchObject({ pubkey: hostedKey, place: "hosted" });
-  await allowMemoryEditing(ctx);
   expect(service.memoryEditable(agent)).toBe(false);
   expect(() => pages.writeMemory(agent, "core", "x", undefined)).toThrow(
-    "Memory editing is off for this agent.",
+    "This agent's memory can't be edited here.",
   );
   expect(native.remember).not.toHaveBeenCalled();
 });
@@ -8576,7 +8552,6 @@ it("writes no memory while its community is disconnected", async () => {
   await service.create({ type: "example/echo", name: "Echo" });
   const agent = service.snapshot().agents.find((item) => item.pubkey === bot);
   if (!agent) throw new Error("No agent");
-  await allowMemoryEditing(ctx);
   fail();
   await expect(
     pages.writeMemory(agent, "core", "x", undefined),
@@ -8590,12 +8565,11 @@ it("edits memory only for an agent this device holds, whatever the caller says",
   await service.create({ type: "example/echo", name: "Echo" });
   const agent = service.snapshot().agents.find((item) => item.pubkey === bot);
   if (!agent) throw new Error("No agent");
-  await allowMemoryEditing(ctx);
   // An agent the service doesn't run here, though it claims to be local.
   const stranger = { ...agent, key: "f".repeat(64), pubkey: "f".repeat(64) };
   expect(service.memoryEditable(stranger)).toBe(false);
   expect(() => pages.writeMemory(stranger, "core", "x", undefined)).toThrow(
-    "Memory editing is off for this agent.",
+    "This agent's memory can't be edited here.",
   );
   // Names outside NIP-AE's grammar, and deleting core, are refused before
   // anything is read or signed.

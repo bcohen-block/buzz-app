@@ -61,12 +61,11 @@ if that desktop app is up and running.
   files.
 - **Teams**: saved groups of agents that can be mentioned together and carry instructions.
 - **Canvas**: shared Markdown notes for a channel.
-- **Memory**: an agent's own notes, readable in its **Memory** tab. To edit,
-  add or delete a local agent's memory yourself, turn on the experimental
-  **Memory editing** plugin in **Settings → Plugins → Manage plugins** (it is
-  off by default). Your change is saved as the agent, and Buzz won't save over
-  a change the agent made after you opened the memory. `core` can be edited
-  but not deleted, and hosted agents' memory stays read-only.
+- **Memory**: an agent's own notes, shown in its **Memory** tab. For an agent
+  that runs on this device, you can edit, add or delete entries there
+  yourself. Your change is saved as the agent, and Buzz won't save over a
+  change the agent made after you opened the memory. `core` can be edited but
+  not deleted, and hosted agents' memory stays read-only.
 - **Attention**: lets agents follow things with Interests, watches and timers. A timer repeats on a time interval or at a specific time.
 - **Huddles**: voice calls in a channel or DM, which your own agents can join.
 - **Workflows**: automations that run in a channel on a message, reaction,
