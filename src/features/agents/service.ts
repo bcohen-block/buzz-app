@@ -1999,10 +1999,12 @@ export class AgentsService extends Service implements Agents {
     body: string,
     expected: string | undefined,
   ) {
+    this.bundledCaller("writeMemory");
     if (!memorySlug(slug)) throw new Error(`Bad memory name ${slug}`);
     return writeMemory(this.memoryStore(agent), slug, body, expected);
   }
   deleteMemory(agent: Agent, slug: string, expected: string) {
+    this.bundledCaller("deleteMemory");
     if (!memorySlug(slug)) throw new Error(`Bad memory name ${slug}`);
     return deleteMemory(this.memoryStore(agent), slug, expected);
   }
@@ -2010,9 +2012,12 @@ export class AgentsService extends Service implements Agents {
    * agent's key as its own tools write it. */
   private memoryStore(agent: Agent): MemoryStore {
     const { native } = this;
-    if (!native || !this.memoryEditable(agent))
+    // The agent as this device runs it, not the caller's copy: the key that
+    // passed the check is the one that reads and signs.
+    const held = this.memoryEditable(agent) ? this.agent(agent.key) : undefined;
+    if (!native || !held)
       throw new Error("Memory editing is off for this agent.");
-    const { key, pubkey, relay } = agent;
+    const { key, pubkey, relay } = held;
     return {
       memories: (slug, strong) => {
         const reads = ownerReads(this.relay(key), pubkey);

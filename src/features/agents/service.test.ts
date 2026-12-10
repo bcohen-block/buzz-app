@@ -8493,6 +8493,14 @@ it("keeps core memory an agent writes through its handle, and refreshes it when 
   await expect(service.core(bot)).resolves.toBe("after");
 });
 
+/** The Agents service as a bundled plugin, such as the Agents page, sees it. */
+const bundledAgents = (ctx: Context) =>
+  ctx.extend({
+    pluginOwner: bundledOwner(
+      Object.freeze({ id: "buzz.agents", revision: "bundled" }),
+    ),
+  }).agents;
+
 /** Turns on a plugin that allows memory editing, as Memory editing does. */
 const allowMemoryEditing = (ctx: Context) =>
   ctx
@@ -8509,6 +8517,7 @@ const allowMemoryEditing = (ctx: Context) =>
 
 it("lets the owner edit a local agent's memory only while a plugin allows it, as the agent", async () => {
   const { service, native, memories, ctx } = await setup();
+  const pages = bundledAgents(ctx);
   await service.create({ type: "example/echo", name: "Echo" });
   const agent = service.snapshot().agents.find((item) => item.pubkey === bot);
   if (!agent) throw new Error("No agent");
@@ -8522,14 +8531,14 @@ it("lets the owner edit a local agent's memory only while a plugin allows it, as
   const expected = await memoryVersion("before");
   // Read-only without a plugin that allows editing.
   expect(service.memoryEditable(agent)).toBe(false);
-  expect(() => service.writeMemory(agent, "core", "after", expected)).toThrow(
+  expect(() => pages.writeMemory(agent, "core", "after", expected)).toThrow(
     "Memory editing is off for this agent.",
   );
   const editing = allowMemoryEditing(ctx);
   await editing;
   expect(service.memoryEditable(agent)).toBe(true);
   await expect(
-    service.writeMemory(agent, "core", "after", expected),
+    pages.writeMemory(agent, "core", "after", expected),
   ).resolves.toEqual({ saved: true, version: await memoryVersion("after") });
   expect(native.remember).toHaveBeenCalledWith(
     { pubkey: bot, relay: agent.relay },
@@ -8541,7 +8550,7 @@ it("lets the owner edit a local agent's memory only while a plugin allows it, as
   await expect(service.core(bot)).resolves.toBe("after");
   // Nothing the owner never saw is replaced.
   await expect(
-    service.writeMemory(agent, "core", "stale", expected),
+    pages.writeMemory(agent, "core", "stale", expected),
   ).resolves.toEqual({ saved: false, problem: "changed" });
   await editing.dispose();
   expect(service.memoryEditable(agent)).toBe(false);
@@ -8549,12 +8558,13 @@ it("lets the owner edit a local agent's memory only while a plugin allows it, as
 
 it("keeps a hosted agent's memory read-only, as its key isn't on this device", async () => {
   const { service, plugin, native, ctx } = await setup();
+  const pages = bundledAgents(ctx);
   plugin.agents.register(cloud().type);
   const agent = await service.create({ type: "example/cloud", name: "Sky" });
   expect(agent).toMatchObject({ pubkey: hostedKey, place: "hosted" });
   await allowMemoryEditing(ctx);
   expect(service.memoryEditable(agent)).toBe(false);
-  expect(() => service.writeMemory(agent, "core", "x", undefined)).toThrow(
+  expect(() => pages.writeMemory(agent, "core", "x", undefined)).toThrow(
     "Memory editing is off for this agent.",
   );
   expect(native.remember).not.toHaveBeenCalled();
@@ -8562,19 +8572,21 @@ it("keeps a hosted agent's memory read-only, as its key isn't on this device", a
 
 it("writes no memory while its community is disconnected", async () => {
   const { service, native, ctx, fail } = await setup();
+  const pages = bundledAgents(ctx);
   await service.create({ type: "example/echo", name: "Echo" });
   const agent = service.snapshot().agents.find((item) => item.pubkey === bot);
   if (!agent) throw new Error("No agent");
   await allowMemoryEditing(ctx);
   fail();
   await expect(
-    service.writeMemory(agent, "core", "x", undefined),
+    pages.writeMemory(agent, "core", "x", undefined),
   ).rejects.toThrow("Memory can be edited once Buzz is connected.");
   expect(native.remember).not.toHaveBeenCalled();
 });
 
 it("edits memory only for an agent this device holds, whatever the caller says", async () => {
-  const { service, native, ctx } = await setup();
+  const { service, native, memories, ctx } = await setup();
+  const pages = bundledAgents(ctx);
   await service.create({ type: "example/echo", name: "Echo" });
   const agent = service.snapshot().agents.find((item) => item.pubkey === bot);
   if (!agent) throw new Error("No agent");
@@ -8582,18 +8594,53 @@ it("edits memory only for an agent this device holds, whatever the caller says",
   // An agent the service doesn't run here, though it claims to be local.
   const stranger = { ...agent, key: "f".repeat(64), pubkey: "f".repeat(64) };
   expect(service.memoryEditable(stranger)).toBe(false);
-  expect(() => service.writeMemory(stranger, "core", "x", undefined)).toThrow(
+  expect(() => pages.writeMemory(stranger, "core", "x", undefined)).toThrow(
     "Memory editing is off for this agent.",
   );
   // Names outside NIP-AE's grammar, and deleting core, are refused before
   // anything is read or signed.
-  expect(() => service.writeMemory(agent, "Notes", "x", undefined)).toThrow(
+  expect(() => pages.writeMemory(agent, "Notes", "x", undefined)).toThrow(
     "Bad memory name Notes",
   );
   await expect(
-    service.deleteMemory(agent, "core", "0".repeat(16)),
+    pages.deleteMemory(agent, "core", "0".repeat(16)),
   ).resolves.toEqual({ deleted: false, problem: "core" });
+  // Only the build's own plugins write: an installed plugin, or code with no
+  // plugin, can't sign memory as the agent.
+  for (const caller of [
+    ctx.extend({
+      pluginOwner: Object.freeze({ id: "org.example", revision: "one" }),
+    }).agents,
+    service,
+  ]) {
+    expect(() => caller.writeMemory(agent, "core", "x", undefined)).toThrow(
+      "writeMemory is available only to bundled plugins",
+    );
+    expect(() =>
+      caller.deleteMemory(agent, "mem/notes", "0".repeat(16)),
+    ).toThrow("deleteMemory is available only to bundled plugins");
+  }
   expect(native.remember).not.toHaveBeenCalled();
+  // Another agent's pubkey under this agent's key is ignored: the agent
+  // this device holds for the key reads and signs.
+  native.remember.mockImplementation(async (member, slug, body) => {
+    if (slug === "core" && body !== null) memories.set(member.pubkey, body);
+    return event("written", { pubkey: member.pubkey });
+  });
+  await expect(
+    pages.writeMemory(
+      { ...agent, pubkey: "f".repeat(64), relay: "wss://elsewhere.example" },
+      "core",
+      "mine",
+      undefined,
+    ),
+  ).resolves.toMatchObject({ saved: true });
+  expect(native.remember).toHaveBeenCalledWith(
+    { pubkey: bot, relay: agent.relay },
+    "core",
+    "mine",
+    0,
+  );
 });
 
 it("refreshes core memory when a standalone turn ends, without holding the next one on that read", async () => {

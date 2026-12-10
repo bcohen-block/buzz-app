@@ -1723,16 +1723,17 @@ export type Agents = {
   /** Whether the owner can edit this agent's memory here now: a plugin
    * allows it and the agent's key is on this device. */
   memoryEditable(agent: Agent): boolean;
-  /** Writes memory entry `slug` as the agent: creates it without `expected`,
-   * otherwise replaces it only while it is at version `expected`. */
+  /** Bundled plugins only: writes memory entry `slug` as the agent, for the
+   * Memory tab. Creates it without `expected`, otherwise replaces it only
+   * while it is at version `expected`. */
   writeMemory(
     agent: Agent,
     slug: string,
     body: string,
     expected: string | undefined,
   ): Promise<MemoryWrite>;
-  /** Deletes `mem/` entry `slug` as the agent, only while it is at version
-   * `expected`. */
+  /** Bundled plugins only: deletes `mem/` entry `slug` as the agent, for the
+   * Memory tab, only while it is at version `expected`. */
   deleteMemory(
     agent: Agent,
     slug: string,
