@@ -14773,3 +14773,50 @@ it("keeps a chosen plugin group in Peek while it answers again for the same text
     owner.dispose();
   }
 });
+
+it("finds threads by the names the viewer gave their tabs", async () => {
+  const relay = keypair(),
+    viewer = keypair();
+  const wire = scriptedTransport(viewer.pubkey, relay.pubkey);
+  const discovery = [
+    metadata(relay, "launch", "Launch room", 1700000000),
+    roster(relay, "launch", [viewer.pubkey]),
+  ];
+  const owner = createRelaySession({
+    ...wire.transport,
+    query: async (filters) =>
+      discovery.filter((event) =>
+        filters.some((filter) => matchFilter(filter as Filter, event)),
+      ),
+  });
+  const root = "a".repeat(64);
+  // A name for a thread in a conversation this viewer can't open is left out.
+  writeView(owner.session.scope, "tab-names", {
+    [`elsewhere:${"b".repeat(64)}`]: "Relay retro",
+    [`launch:${root}`]: "Relay upgrade",
+  });
+  const open = vi.fn();
+  try {
+    render(
+      <SearchResults
+        session={owner.session}
+        query="relay"
+        onQueryChange={() => {}}
+        input={createRef<HTMLInputElement>()}
+        pages={[]}
+        openNewMessage={() => {}}
+        openConversation={open}
+      />,
+    );
+    const threads = await screen.findByRole("group", { name: "Threads" });
+    const rows = within(threads).getAllByRole("option");
+    expect(rows.map((row) => row.textContent)).toEqual([
+      expect.stringMatching(/Relay upgrade.*Thread in Launch room/),
+    ]);
+    fireEvent.click(rows[0] as HTMLElement);
+    expect(open).toHaveBeenCalledWith("launch", root, root);
+  } finally {
+    cleanup();
+    owner.dispose();
+  }
+});

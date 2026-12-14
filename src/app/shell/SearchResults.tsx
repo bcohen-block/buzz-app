@@ -107,6 +107,7 @@ import {
 } from "../../features/search/usage";
 import { usePublicChannelSearch } from "../../features/channels/usePublicChannelSearch";
 import { useMemberCounts } from "../../features/channels/useChannelDirectory";
+import { savedThreadTabNames } from "../../bundled/channels/useChannelTabState";
 import {
   channelIcon,
   channelIconLabel,
@@ -1782,6 +1783,22 @@ export function SearchResults({
     ],
     channelRank,
   ).slice(0, 8);
+  // Threads the viewer named on this device, found by those names: a thread
+  // tab's name outlasts the tab (`savedThreadTabNames`). Only threads in a
+  // conversation search lists, so a row always opens.
+  const threadResults =
+    parsed.text && session.viewer
+      ? byMatch(
+          savedThreadTabNames(session.scope).flatMap((thread) => {
+            const channel = channels.find(({ id }) => id === thread.channelId);
+            return channel && rankName(thread.name) !== undefined
+              ? [{ ...thread, channel }]
+              : [];
+          }),
+          (thread) =>
+            rankOf(thread.name, `thread:${thread.channelId}:${thread.rootId}`),
+        ).slice(0, 8)
+      : [];
   // Display only; joined rows count the roster they carry.
   const memberCounts = useMemberCounts(session.channels);
   const memberCount = (channel: ChannelSummary) =>
@@ -1958,6 +1975,26 @@ export function SearchResults({
             .join(" · "),
         }
       : destination;
+  };
+  const threadDestination = (
+    thread: (typeof threadResults)[number],
+  ): SearchDestination => {
+    const key = `thread:${thread.channelId}:${thread.rootId}`;
+    const matches = needle
+      ? matchName(thread.name, needle)?.positions
+      : undefined;
+    const channelName = names.get(thread.channel.id) ?? thread.channel.name;
+    return {
+      key,
+      label: thread.name,
+      ...(matches ? { matches } : {}),
+      detail: `Thread in ${channelName}`,
+      icon: ThreadIcon,
+      kind: "message",
+      run: choose(key, () =>
+        openConversation(thread.channelId, thread.rootId, thread.rootId),
+      ),
+    };
   };
   // Choosing a person opens your DM with them, or a draft until the first send.
   const [personOpen, setPersonOpen] = useState<{
@@ -2858,6 +2895,17 @@ export function SearchResults({
       destinations: channelResults.map(channelDestination),
       best: Math.min(...channelResults.map(channelRank)),
       headingStatus: slowChannels ? "Searching…" : undefined,
+    },
+    {
+      label: "Threads",
+      tone: "message" as const,
+      icon: ThreadIcon,
+      destinations: threadResults.map(threadDestination),
+      best: Math.min(
+        ...threadResults.map((thread) =>
+          rankOf(thread.name, `thread:${thread.channelId}:${thread.rootId}`),
+        ),
+      ),
     },
     {
       label: "People",
