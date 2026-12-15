@@ -1689,23 +1689,33 @@ test.each(["page", "agent", "others"] as const)(
   },
 );
 
-test("a provisional copy's root change keeps a name another workspace shows", () => {
-  const scope = crypto.randomUUID();
-  const first = launch(scope, "page");
-  act(() => first.tabs.open("alpha", "hint"));
-  first.rename("thread:alpha:hint", "Launch plan");
-  // A link opens another thread in a page's workspace with the wrong root.
-  const inbox = renderHook(() =>
-    useChannelTabState(first.session, undefined, "page:inbox"),
-  );
-  act(() => inbox.result.current.openThreadTab("alpha", "reply", "hint"));
-  act(() => inbox.result.current.resolveThreadRoot("thread:alpha:hint", "r1"));
-  // The name the link's tab restored was the hint thread's, not r1's.
-  expect(inbox.result.current.tabs).toMatchObject([{ name: undefined }]);
-  expect(readView(scope, "tab-names", {})).toEqual({
-    "alpha:hint": "Launch plan",
-  });
-});
+test.each(["closed", "re-rooted"] as const)(
+  "a link tab's own name stays while another workspace shows its thread (%s)",
+  (change) => {
+    const scope = crypto.randomUUID();
+    const first = launch(scope, "page");
+    // A link to a reply, named in a page's workspace before its root is
+    // checked, then opened from the channel, which takes the saved name.
+    const inbox = renderHook(() =>
+      useChannelTabState(first.session, undefined, "page:inbox"),
+    );
+    act(() => inbox.result.current.openThreadTab("alpha", "reply", "hint"));
+    act(() => inbox.result.current.renameTab("thread:alpha:hint", "Draft"));
+    act(() =>
+      first.page.result.current.openThreadTab("alpha", "reply", "hint"),
+    );
+    expect(first.page.result.current.tabs).toMatchObject([{ name: "Draft" }]);
+    act(() => {
+      if (change === "closed") inbox.result.current.closeTabs();
+      else inbox.result.current.resolveThreadRoot("thread:alpha:hint", "r1");
+    });
+    expect(readView(scope, "tab-names", {})).toEqual(
+      change === "closed"
+        ? { "alpha:hint": "Draft" }
+        : { "alpha:hint": "Draft", "alpha:r1": "Draft" },
+    );
+  },
+);
 
 test.each(["retarget", "merge"] as const)(
   "a provisional copy's root change keeps another copy's newer clear (%s)",
