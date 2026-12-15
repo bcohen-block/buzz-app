@@ -136,6 +136,8 @@ if that desktop app is up and running.
   outside its channel goes to that channel at the thread's first message,
   with the thread closed. Calls and apps always open as tabs on the
   right.
+  A thread tab you rename keeps that name on this device after you close
+  it, and takes it again when the thread reopens.
 - **Canvas**: a channel with Canvas content shows **View canvas** in its
   header. Use **Channel actions → View canvas** to start one. Choose **Editing**
   for formatting tools. In Editing, toggle **Markdown source** to edit the

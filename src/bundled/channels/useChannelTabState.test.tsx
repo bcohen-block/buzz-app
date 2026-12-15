@@ -1495,7 +1495,7 @@ test("a scope keeps its 256 newest tab names", () => {
 });
 
 test.each(["page", "agent", "others"] as const)(
-  "closing a thread tab forgets its name (%s)",
+  "closing a thread tab keeps its name (%s)",
   (by) => {
     const scope = crypto.randomUUID();
     const first = launch(scope, "page");
@@ -1513,16 +1513,19 @@ test.each(["page", "agent", "others"] as const)(
       else if (by === "agent") first.tabs.close("alpha", "r1");
       else first.page.result.current.closeTabs("thread:alpha:r2");
     });
-    expect(readView(scope, "tab-names", {})).toEqual({ "alpha:r2": "Retro" });
+    expect(readView(scope, "tab-names", {})).toEqual({
+      "alpha:r1": "Launch plan",
+      "alpha:r2": "Retro",
+    });
     first.page.unmount();
-    // A restart is not a close: the open tab's name comes back.
+    // Reopening either thread, after a restart, brings its name back.
     const second = launch(scope);
     act(() => {
       second.tabs.open("alpha", "r1");
       second.tabs.open("alpha", "r2");
     });
     expect(second.tabs.list("alpha")).toMatchObject([
-      { root: "r1", name: undefined },
+      { root: "r1", name: "Launch plan" },
       { root: "r2", name: "Retro" },
     ]);
   },
@@ -1545,9 +1548,6 @@ test("closing one workspace's copy keeps a name another workspace shows", () => 
   expect(readView(scope, "tab-names", {})).toEqual({
     "alpha:r1": "Launch plan",
   });
-  // Closing the last copy forgets it.
-  act(() => first.tabs.close("alpha", "r1"));
-  expect(readView(scope, "tab-names", {})).toEqual({});
 });
 
 test("a provisional copy's root change keeps a name another workspace shows", () => {
