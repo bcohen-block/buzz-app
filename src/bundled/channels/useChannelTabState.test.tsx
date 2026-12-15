@@ -1567,7 +1567,7 @@ test.each(["page", "agent", "others"] as const)(
 );
 
 test.each(["closed", "re-rooted"] as const)(
-  "a link tab's own name stays while another workspace shows its thread (%s)",
+  "a link tab's own name stays while another workspace shows its thread, until it leaves too (%s)",
   (change) => {
     const scope = crypto.randomUUID();
     const first = launch(scope, "page");
@@ -1582,14 +1582,21 @@ test.each(["closed", "re-rooted"] as const)(
       first.page.result.current.openThreadTab("alpha", "reply", "hint"),
     );
     expect(first.page.result.current.tabs).toMatchObject([{ name: "Draft" }]);
-    act(() => {
-      if (change === "closed") inbox.result.current.closeTabs();
-      else inbox.result.current.resolveThreadRoot("thread:alpha:hint", "r1");
-    });
+    const leave = (tabs: { current: ReturnType<typeof useChannelTabState> }) =>
+      act(() => {
+        if (change === "closed") tabs.current.closeTabs();
+        else tabs.current.resolveThreadRoot("thread:alpha:hint", "r1");
+      });
+    leave(inbox.result);
     expect(readView(scope, "tab-names", {})).toEqual(
       change === "closed"
         ? { "alpha:hint": "Draft" }
         : { "alpha:hint": "Draft", "alpha:r1": "Draft" },
+    );
+    // The channel's copy only restored the name, yet the hint forgets it.
+    leave(first.page.result);
+    expect(readView(scope, "tab-names", {})).toEqual(
+      change === "closed" ? {} : { "alpha:r1": "Draft" },
     );
   },
 );
