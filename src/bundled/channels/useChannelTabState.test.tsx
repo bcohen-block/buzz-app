@@ -1354,9 +1354,9 @@ test("an agent's tab name stays with the tab until cleared", () => {
   const tabs = channelTabs(session);
   const page = renderHook(() => useChannelTabState(session, "alpha"));
   act(() => page.result.current.openThreadTab("alpha", "r1", "r1"));
-  expect(tabs.rename("alpha", "r9", "Missing")).toBe(false);
+  expect(tabs.rename("alpha", "r9", "Missing")).toBe("missing");
   act(() => {
-    expect(tabs.rename("alpha", "r1", "Launch plan")).toBe(true);
+    expect(tabs.rename("alpha", "r1", "Launch plan")).toBe("renamed");
   });
   expect(tabs.list("alpha")).toEqual([
     { root: "r1", pane: "side", name: "Launch plan", shown: true },
@@ -1466,7 +1466,7 @@ test.each(["retargeted", "merged", "found at its hint"])(
       name: undefined,
     });
     first.rename("thread:alpha:hint", "Draft");
-    expect(first.tabs.rename("alpha", "hint", "Draft")).toBe(false);
+    expect(first.tabs.rename("alpha", "hint", "Draft")).toBe("loading");
     expect(page().tabs.at(-1)).toMatchObject({ name: undefined });
     act(() => page().resolveThreadRoot("thread:alpha:hint", root));
     const [tab, ...others] = page().tabs;

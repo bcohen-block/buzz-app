@@ -103,8 +103,13 @@ export type ThreadTabs = Readonly<{
   /** False when the thread already has a tab there. */
   open(channel: string, root: string): boolean;
   close(channel: string, root: string): "closed" | "missing" | "shown";
-  /** An empty name restores the automatic title; false when it has no tab. */
-  rename(channel: string, root: string, name: string): boolean;
+  /** An empty name restores the automatic title. "loading" when its only
+   * tab is a link's whose thread hasn't loaded, so it takes no name yet. */
+  rename(
+    channel: string,
+    root: string,
+    name: string,
+  ): "renamed" | "missing" | "loading";
 }>;
 export type Memory = Readonly<{
   slug: string;

@@ -5565,7 +5565,7 @@ it("lists, opens and closes tabs for the working channel's threads", async () =>
     ]),
     open: vi.fn(() => true),
     close: vi.fn((): "closed" | "missing" | "shown" => "shown"),
-    rename: vi.fn(() => true),
+    rename: vi.fn((): "renamed" | "missing" | "loading" => "renamed"),
   };
   client.tabs = tabs;
   await expect(callTool(client, {}, "tabs", {})).rejects.toThrow(
@@ -5625,13 +5625,20 @@ it("lists, opens and closes tabs for the working channel's threads", async () =>
     });
     expect(tabs.rename).toHaveBeenLastCalledWith("chan", expected, "Plan");
   }
-  tabs.rename.mockReturnValue(false);
+  tabs.rename.mockReturnValue("missing");
   expect(
     await callTool(client, { channel: "chan" }, "tabs", {
       action: "rename",
       thread: root,
     }),
   ).toBe("not open");
+  tabs.rename.mockReturnValue("loading");
+  expect(
+    await callTool(client, { channel: "chan" }, "tabs", {
+      action: "rename",
+      thread: root,
+    }),
+  ).toBe("that tab's thread is still loading; try again in a moment");
   expect(tabs.rename).toHaveBeenLastCalledWith("chan", root, "");
   await expect(
     callTool(client, { channel: "chan" }, "tabs", {
