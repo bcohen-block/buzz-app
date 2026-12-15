@@ -508,6 +508,9 @@ test.describe("Inline", () => {
         has: page.getByRole("heading", { name, exact: true }),
       });
     await expect(reply(named("Launch plan"))).toHaveText("Draft from the tab");
+    // The sheet hands focus to its draft as it opens, so let that land before
+    // the title is focused for the shortcut.
+    await expect(reply(named("Launch plan"))).toBeFocused();
     // Renamed in place, as a tab is.
     await named("Launch plan")
       .getByText("Launch plan", { exact: true })
