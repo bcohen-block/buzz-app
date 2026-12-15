@@ -38,6 +38,25 @@ import { ToastProvider } from "../../shared/design-system/ui/Toast";
 import { readView, writeView } from "../../shared/view-state";
 import { soloDraftTarget } from "../../features/channel-navigation/routes";
 
+/** Gives a navigator fake the attempt each opening begins, as the real
+ * navigator does: search reads it to tell a repeat of the visit on screen. */
+function opening<
+  T extends { snapshot: () => object; open?: (target: never) => unknown },
+>(fake: T): T {
+  let attempt: object | undefined;
+  const open = fake.open;
+  return {
+    ...fake,
+    snapshot: () => ({ ...fake.snapshot(), attempt }),
+    ...(open && {
+      open: (target: never) => {
+        attempt = { id: "attempt", entry: { id: "opened", target } };
+        return open(target);
+      },
+    }),
+  };
+}
+
 // jsdom lacks scrollIntoView; the palette reveals its typed-text selection.
 beforeEach(() => {
   vi.stubGlobal(
@@ -370,10 +389,10 @@ it("opens conversation-scoped search with Command F and returns to overall searc
   const services = {
     shortcuts,
     shortcutBindings: bindings,
-    navigation: {
+    navigation: opening({
       subscribe: () => () => {},
       snapshot: () => navigation,
-    },
+    }),
     communities: {
       subscribe: () => () => {},
       snapshot: () => community,
@@ -496,14 +515,14 @@ async function bestieSearch() {
   const services = {
     shortcuts,
     shortcutBindings: bindings,
-    navigation: {
+    navigation: opening({
       subscribe: (listener: () => void) => {
         listeners.add(listener);
         return () => listeners.delete(listener);
       },
       snapshot: () => navigation,
       open: vi.fn(async () => {}),
-    },
+    }),
     communities: {
       subscribe: () => () => {},
       snapshot: () => community,
@@ -705,11 +724,11 @@ it("does not open a DM that finishes opening after search closed and reopened", 
   const services = {
     shortcuts,
     shortcutBindings: bindings,
-    navigation: {
+    navigation: opening({
       subscribe: () => () => {},
       snapshot: () => ({ entry: { target: null } }),
       open,
-    },
+    }),
     communities: {
       subscribe: () => () => {},
       snapshot: () => community,
@@ -786,10 +805,10 @@ it("opens Search Buzz with Command T as well as Command K, as Slack does", async
   const services = {
     shortcuts,
     shortcutBindings: bindings,
-    navigation: {
+    navigation: opening({
       subscribe: () => () => {},
       snapshot: () => ({ entry: { target: null } }),
-    },
+    }),
     communities: {
       subscribe: () => () => {},
       snapshot: () => community,
@@ -823,10 +842,10 @@ it("ranks pages by match when no community is connected", async () => {
   const services = {
     shortcuts,
     shortcutBindings: bindings,
-    navigation: {
+    navigation: opening({
       subscribe: () => () => {},
       snapshot: () => ({ entry: { target: null } }),
-    },
+    }),
     communities: {
       subscribe: () => () => {},
       snapshot: () => community,
@@ -965,10 +984,10 @@ it("opens a Settings section from overall search, never from a conversation's", 
   const services = {
     shortcuts,
     shortcutBindings: bindings,
-    navigation: {
+    navigation: opening({
       subscribe: () => () => {},
       snapshot: () => navigation,
-    },
+    }),
     communities: {
       subscribe: () => () => {},
       snapshot: () => community,
@@ -1108,11 +1127,11 @@ it("finds and opens saved conversations while the community is unreachable or st
   const services = {
     shortcuts,
     shortcutBindings: bindings,
-    navigation: {
+    navigation: opening({
       subscribe: () => () => {},
       snapshot: () => navigation,
       open,
-    },
+    }),
     communities: {
       subscribe: () => () => {},
       snapshot: () => community,
@@ -1323,11 +1342,11 @@ async function askSearch(existingDraft?: {
   const services = {
     shortcuts,
     shortcutBindings: bindings,
-    navigation: {
+    navigation: opening({
       subscribe: () => () => {},
       snapshot: () => ({ entry: { target: null } }),
       open,
-    },
+    }),
     communities: {
       subscribe: () => () => {},
       snapshot: () => community,
@@ -1503,11 +1522,11 @@ function memorySearch() {
   const services = {
     shortcuts,
     shortcutBindings: bindings,
-    navigation: {
+    navigation: opening({
       subscribe: () => () => {},
       snapshot: () => ({ entry: { target: null } }),
       open: navigate,
-    },
+    }),
     communities: {
       subscribe: () => () => {},
       snapshot: () => community,
