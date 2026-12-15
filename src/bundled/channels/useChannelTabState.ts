@@ -407,6 +407,8 @@ function createTabStore(scope?: string) {
     retainTabVisits(scope, forgetVisits);
   }
   const listeners = new Set<() => void>();
+  // Keys whose names were forgotten while another tab still showed them.
+  const forgetting = new Set<string>();
   const mounts = new Map<string, number>();
   return {
     visible: (key: string) => mounts.has(key),
@@ -451,7 +453,7 @@ function createTabStore(scope?: string) {
     /** A thread's saved name, "" once cleared, or undefined if never named. */
     savedName: (tab: ThreadTab) =>
       scope ? readThreadTabName(scope, nameKey(tab)) : undefined,
-    /** Forgets the name saved for `tab`'s key, unless a tab in any workspace
+    /** Forgets the name saved for `tab`'s key once no tab in any workspace
      * still shows that key. */
     forgetName(tab: ThreadTab) {
       if (!scope) return;
@@ -461,8 +463,16 @@ function createTabStore(scope?: string) {
           (item) => item.kind === "thread" && nameKey(item) === key,
         ),
       );
-      if (!shown) saveThreadTabName(scope, key, undefined);
+      if (shown) forgetting.add(key);
+      else {
+        forgetting.delete(key);
+        saveThreadTabName(scope, key, undefined);
+      }
     },
+    /** Whether `tab` may forget its key's name: one it was given, or one
+     * restored for a key already forgotten while another copy showed it. */
+    ownsName: (tab: ThreadTab) =>
+      !tab.nameRestored || forgetting.has(nameKey(tab)),
     snapshot: () => channels,
     subscribe(listener: () => void) {
       listeners.add(listener);
@@ -483,7 +493,7 @@ function createTabStore(scope?: string) {
         if (
           tab.kind === "thread" &&
           tab.name &&
-          !tab.nameRestored &&
+          this.ownsName(tab) &&
           !tab.rootId &&
           tab.messageId !== rootOfTab(tab) &&
           !next.tabs.some((item) => item.id === tab.id)
@@ -1008,9 +1018,9 @@ export function useChannelTabState(
           };
         }
         if (tab.rootId === rootId) return state;
-        // The hint's name is this tab's own unless it was restored, so it
-        // moves with the tab and the hint forgets it, once no tab shows it.
-        if (rootOfTab(tab) !== rootId && !tab.nameRestored) left = tab;
+        // The hint forgets, once no tab shows it, a name this tab was given
+        // (it moves with the tab) or one restored after the hint was forgotten.
+        if (rootOfTab(tab) !== rootId && store.ownsName(tab)) left = tab;
         const owner = state.tabs.find(
           (item) =>
             item.kind === "thread" &&
