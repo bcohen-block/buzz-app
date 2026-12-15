@@ -276,6 +276,9 @@ function withThread(
     pane: prior && !relocate ? tabPane(prior) : pane,
     rootId: prior?.rootId,
     name: prior?.name,
+    // A name restored for a hint stays marked, so a verified root that
+    // differs still leaves it with the hint.
+    ...(prior?.nameRestored ? { nameRestored: true as const } : {}),
     unreadRequest:
       unreadSince === undefined ? undefined : { readThrough: unreadSince },
   };
@@ -465,6 +468,18 @@ function createTabStore(scope?: string) {
       if (changed === previous) return;
       const next = scope ? withSavedNames(scope, previous, changed) : changed;
       channels = { ...channels, [key]: next };
+      // A tab opened for a reply under a hinted root, closed before its reader
+      // verified that root, may have saved its name under a wrong hint.
+      for (const tab of previous.tabs)
+        if (
+          tab.kind === "thread" &&
+          tab.name &&
+          !tab.nameRestored &&
+          !tab.rootId &&
+          tab.messageId !== rootOfTab(tab) &&
+          !next.tabs.some((item) => item.id === tab.id)
+        )
+          this.forgetName(tab);
       // A stale session may still update its own store, but cannot overwrite
       // the successor's retirement metadata. Records are copy-on-write.
       if (scope && visitOwners.get(scope) === owner)

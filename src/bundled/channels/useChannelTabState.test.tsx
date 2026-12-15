@@ -1367,6 +1367,48 @@ test.each(["retargeted", "merged"] as const)(
   },
 );
 
+test("a wrong hint opened twice before its check never takes a closed thread's name", () => {
+  const scope = crypto.randomUUID();
+  const first = launch(scope, "page");
+  act(() => first.tabs.open("alpha", "hint"));
+  first.rename("thread:alpha:hint", "Hint thread");
+  act(() => first.tabs.close("alpha", "hint"));
+  // Reopening the link rebuilds its tab before the reader finds r1.
+  act(() => first.page.result.current.openThreadTab("alpha", "r2", "hint"));
+  act(() => first.page.result.current.openThreadTab("alpha", "r2", "hint"));
+  act(() =>
+    first.page.result.current.resolveThreadRoot("thread:alpha:hint", "r1"),
+  );
+  expect(first.page.result.current.tabs).toMatchObject([
+    { kind: "thread", name: undefined },
+  ]);
+  expect(readView(scope, "tab-names", {})).toEqual({
+    "alpha:hint": "Hint thread",
+  });
+});
+
+test.each(["verified", "unverified"] as const)(
+  "a name typed into a hinted tab survives its close only once its root is checked (%s)",
+  (root) => {
+    const scope = crypto.randomUUID();
+    const first = launch(scope, "page");
+    act(() => first.page.result.current.openThreadTab("alpha", "r2", "hint"));
+    first.rename("thread:alpha:hint", "Draft");
+    if (root === "verified")
+      act(() =>
+        first.page.result.current.resolveThreadRoot(
+          "thread:alpha:hint",
+          "hint",
+        ),
+      );
+    act(() => first.page.result.current.closeTabs());
+    expect(first.page.result.current.tabs).toEqual([]);
+    expect(readView(scope, "tab-names", {})).toEqual(
+      root === "verified" ? { "alpha:hint": "Draft" } : {},
+    );
+  },
+);
+
 test.each(["renamed", "cleared"] as const)(
   "a merged provisional tab's name never returns to a root later %s",
   (change) => {
