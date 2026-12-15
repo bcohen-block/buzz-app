@@ -353,13 +353,17 @@ it("retained offline tabs can close and open threads without activating connecte
   );
   expect(h.result.current.state.tabs).toHaveLength(1);
   act(() => h.result.current.state.openThreadTab("alpha", "reply", "hint"));
+  const item = () =>
+    h.result.current.workspace.items.find(
+      (tab) => tab.id === "thread:alpha:hint",
+    );
+  // A link's tab can't be renamed until its reader finds the root.
+  expect(item()).not.toHaveProperty("rename");
   act(() =>
     h.result.current.state.resolveThreadRoot("thread:alpha:hint", "root"),
   );
-  const label = () =>
-    h.result.current.workspace.items.find(
-      (tab) => tab.id === "thread:alpha:hint",
-    )?.label;
+  expect(item()).toHaveProperty("rename");
+  const label = () => item()?.label;
   expect(label()).toBe("#weekly was better");
   // A given name replaces the root's text until it is cleared.
   act(() => {

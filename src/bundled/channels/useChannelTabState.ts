@@ -347,7 +347,12 @@ function withSavedNames(scope: string, previous: State, next: State): State {
       (item): item is ThreadTab => item.kind === "thread" && item.id === tab.id,
     );
     const key = nameKey(tab);
-    if (prior && nameKey(prior) === key) {
+    // A link's tab whose reader confirms the link's root takes its name now.
+    if (
+      prior &&
+      nameKey(prior) === key &&
+      rootKnown(prior) === rootKnown(tab)
+    ) {
       // A cleared name is kept as "" so a stale provisional name cannot
       // replace it later.
       if (prior.name !== tab.name)
