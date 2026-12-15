@@ -145,7 +145,8 @@ if that desktop app is up and running.
   with the thread closed. Calls and apps always open as tabs on the
   right.
   A thread tab you rename keeps that name on this device after you close
-  it, and takes it again when the thread reopens.
+  it, and takes it again when the thread reopens. A tab opened from a link
+  to a reply takes its name, and can be renamed, once its thread has loaded.
 - **Canvas**: a channel with Canvas content shows **View canvas** in its
   header. Use **Channel actions → View canvas** to start one. Choose **Editing**
   for formatting tools. In Editing, toggle **Markdown source** to edit the

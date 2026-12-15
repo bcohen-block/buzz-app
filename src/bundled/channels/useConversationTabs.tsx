@@ -68,6 +68,7 @@ import {
   panelContentTarget,
   profileContentPanel,
   panelTabId,
+  rootKnown,
   rootOfTab,
   selectedTabId,
   tabPane,
@@ -1082,7 +1083,11 @@ export function useConversationTabs({
       ...(tab.kind === "thread" && {
         attentionRequest: tab.attentionRequest,
         move: (delta: -1 | 1) => moveBy(tab, delta),
-        rename: (name: string) => tabState.renameTab(tab.id, name),
+        // Until its reader finds the root, a link's tab may show another
+        // thread than its id names, so it takes no name.
+        ...(rootKnown(tab) && {
+          rename: (name: string) => tabState.renameTab(tab.id, name),
+        }),
       }),
       ...(actions.length && { actions }),
       content: (
