@@ -1323,7 +1323,7 @@ test.each(["agent", "page"] as const)(
   },
 );
 
-test.each(["retargeted", "merged"] as const)(
+test.each(["retargeted", "merged", "found at its hint"])(
   "a link's tab takes and gives no name until its reader finds the root (%s)",
   (into) => {
     const scope = crypto.randomUUID();
@@ -1334,7 +1334,9 @@ test.each(["retargeted", "merged"] as const)(
     act(() => first.tabs.open("alpha", "r1"));
     if (into === "retargeted") first.rename("thread:alpha:r1", "Launch plan");
     act(() => page().closeTabs(into === "merged" ? "thread:alpha:r1" : ""));
-    // A link to r2 says it is in `hint`, but its reader finds it in r1.
+    // A link to r2 says it is in `hint`; its reader finds it in r1, or in
+    // `hint` as the link said.
+    const root = into === "found at its hint" ? "hint" : "r1";
     act(() => page().openThreadTab("alpha", "r2", "hint"));
     expect(page().tabs.at(-1)).toMatchObject({
       id: "thread:alpha:hint",
@@ -1343,17 +1345,21 @@ test.each(["retargeted", "merged"] as const)(
     first.rename("thread:alpha:hint", "Draft");
     expect(first.tabs.rename("alpha", "hint", "Draft")).toBe(false);
     expect(page().tabs.at(-1)).toMatchObject({ name: undefined });
-    act(() => page().resolveThreadRoot("thread:alpha:hint", "r1"));
+    act(() => page().resolveThreadRoot("thread:alpha:hint", root));
     const [tab, ...others] = page().tabs;
     expect(others).toEqual([]);
     expect(tab).toMatchObject({
-      rootId: "r1",
-      name: into === "retargeted" ? "Launch plan" : undefined,
+      rootId: root,
+      name: {
+        retargeted: "Launch plan",
+        merged: undefined,
+        "found at its hint": "Hint thread",
+      }[into],
     });
     act(() => page().renameTab(tab?.id ?? "", "Retro"));
     expect(readView(scope, "tab-names", {})).toEqual({
       "alpha:hint": "Hint thread",
-      "alpha:r1": "Retro",
+      [`alpha:${root}`]: "Retro",
     });
   },
 );
