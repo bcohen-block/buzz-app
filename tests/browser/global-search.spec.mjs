@@ -933,7 +933,6 @@ test("search result keys follow a saved rebind alongside the arrows and update t
 
 test.describe("named threads", () => {
   test.use({
-    productionBroker: true,
     readState: true,
     threadUnread: true,
     historyCounts: { alpha: 20 },
