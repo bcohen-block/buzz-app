@@ -1554,6 +1554,11 @@ test("a thread named where no tab shows it, as its sheet is, names its tabs in e
   // A tab's rename heads the sheet too.
   act(() => inbox.result.current.renameTab("thread:alpha:r1", "Retro"));
   expect(sheet.result.current.name).toBe("Retro");
+  // A link to the root itself needs no lookup.
+  expect(
+    renderHook(() => useThreadName(first.session, "alpha", "r1", "r1")).result
+      .current.name,
+  ).toBe("Retro");
   // Opened at a reply, the sheet names nothing until its reader finds the
   // root, which may not be the link's hint.
   const linked = renderHook(() =>
