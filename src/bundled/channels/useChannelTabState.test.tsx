@@ -1343,6 +1343,30 @@ test("a provisional tab's saved name moves to its verified root", () => {
   ]);
 });
 
+test.each(["retargeted", "merged"] as const)(
+  "a wrong hint never takes a closed thread's name (%s)",
+  (into) => {
+    const scope = crypto.randomUUID();
+    const first = launch(scope, "page");
+    act(() => first.tabs.open("alpha", "hint"));
+    first.rename("thread:alpha:hint", "Hint thread");
+    act(() => first.tabs.close("alpha", "hint"));
+    if (into === "merged") act(() => first.tabs.open("alpha", "r1"));
+    // A link to r2 says it is in `hint`, but its reader finds it in r1.
+    act(() => first.page.result.current.openThreadTab("alpha", "r2", "hint"));
+    act(() =>
+      first.page.result.current.resolveThreadRoot("thread:alpha:hint", "r1"),
+    );
+    const [tab, ...others] = first.page.result.current.tabs;
+    expect(others).toEqual([]);
+    expect(tab).toMatchObject({ kind: "thread", name: undefined });
+    expect(tab?.kind === "thread" && rootOfTab(tab)).toBe("r1");
+    expect(readView(scope, "tab-names", {})).toEqual({
+      "alpha:hint": "Hint thread",
+    });
+  },
+);
+
 test.each(["renamed", "cleared"] as const)(
   "a merged provisional tab's name never returns to a root later %s",
   (change) => {
@@ -1561,9 +1585,10 @@ test("a provisional copy's root change keeps a name another workspace shows", ()
   );
   act(() => inbox.result.current.openThreadTab("alpha", "reply", "hint"));
   act(() => inbox.result.current.resolveThreadRoot("thread:alpha:hint", "r1"));
+  // The name the link's tab restored was the hint thread's, not r1's.
+  expect(inbox.result.current.tabs).toMatchObject([{ name: undefined }]);
   expect(readView(scope, "tab-names", {})).toEqual({
     "alpha:hint": "Launch plan",
-    "alpha:r1": "Launch plan",
   });
 });
 
@@ -1585,11 +1610,8 @@ test.each(["retarget", "merge"] as const)(
       inbox.result.current.resolveThreadRoot("thread:alpha:hint", "r1"),
     );
     expect(inbox.result.current.tabs).toMatchObject([{ name: undefined }]);
-    expect(readView(scope, "tab-names", {})).toEqual(
-      by === "merge"
-        ? { "alpha:hint": "" }
-        : { "alpha:hint": "", "alpha:r1": "" },
-    );
+    // The link's tab only restored the hint's name, so r1 takes nothing.
+    expect(readView(scope, "tab-names", {})).toEqual({ "alpha:hint": "" });
   },
 );
 
