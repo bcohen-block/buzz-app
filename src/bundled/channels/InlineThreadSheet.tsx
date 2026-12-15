@@ -261,16 +261,18 @@ export function InlineThreadSheet({
   const dock = useComposerDock(view?.handle);
   // A link to a reply only hints at its root, which may be another thread's:
   // its name waits until the reader has found the real one.
-  const [foundRoot, setFoundRoot] = useState<string>();
-  const nameRoot =
-    messageId === undefined || messageId === rootId ? rootId : foundRoot;
-  const threadName = useThreadName(session, channelId, nameRoot);
+  const { name, rename, found } = useThreadName(
+    session,
+    channelId,
+    rootId,
+    messageId,
+  );
   const reportRoot = useCallback(
     (root: string) => {
-      setFoundRoot(root);
+      found(root);
       onResolvedRoot?.(root);
     },
-    [onResolvedRoot],
+    [found, onResolvedRoot],
   );
   // Decided once per thread opening; a thread closed mid-intro shows it again.
   const [intro, setIntro] = useState<InlineThreadIntroStep | undefined>(() =>
@@ -329,7 +331,7 @@ export function InlineThreadSheet({
         }}
         host={host}
         leavesFocus={leavesFocus}
-        title={<ThreadTitle {...threadName} />}
+        title={<ThreadTitle name={name} rename={rename} />}
         // The reader runs beneath the header, so the header names where the
         // thread lives, as a thread tab does above its history.
         // A long name ends in an ellipsis inside its own button, which keeps

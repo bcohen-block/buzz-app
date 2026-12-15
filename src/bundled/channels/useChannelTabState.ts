@@ -6,6 +6,7 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   useSyncExternalStore,
 } from "react";
 import type { RelaySession } from "../../features/relay/session";
@@ -518,13 +519,18 @@ function storeOf(session: RelaySession) {
 }
 
 /** The name saved for thread `rootId` of `channelId`, and `rename` to change
- * it wherever the thread shows. Without a viewer, or until the root is known,
- * there is no name to change. */
+ * it wherever the thread shows. Opened at reply `messageId`, `rootId` is only
+ * a link's hint, as a link's tab's is: there is no name until `found` gives
+ * the root its reader verified. Without a viewer there is none to change. */
 export function useThreadName(
   session: RelaySession,
   channelId: string,
-  rootId: string | undefined,
+  hint: string,
+  messageId?: string,
 ) {
+  const [foundRoot, found] = useState<string>();
+  const rootId =
+    messageId === undefined || messageId === hint ? hint : foundRoot;
   const store = storeOf(session);
   const name = useSyncExternalStore(store.subscribe, () =>
     rootId ? store.threadName(channelId, rootId) : undefined,
@@ -535,7 +541,11 @@ export function useThreadName(
     },
     [store, channelId, rootId],
   );
-  return { name, rename: store.keepsNames && rootId ? rename : undefined };
+  return {
+    name,
+    rename: store.keepsNames && rootId ? rename : undefined,
+    found,
+  };
 }
 
 /** A blank name restores the tab's automatic title. A tab whose root is not

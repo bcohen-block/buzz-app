@@ -1554,11 +1554,23 @@ test("a thread named where no tab shows it, as its sheet is, names its tabs in e
   // A tab's rename heads the sheet too.
   act(() => inbox.result.current.renameTab("thread:alpha:r1", "Retro"));
   expect(sheet.result.current.name).toBe("Retro");
-  // Until its root is known, or without a viewer, there is nothing to name.
-  expect(
-    renderHook(() => useThreadName(first.session, "alpha", undefined)).result
-      .current.rename,
-  ).toBeUndefined();
+  // Opened at a reply, the sheet names nothing until its reader finds the
+  // root, which may not be the link's hint.
+  const linked = renderHook(() =>
+    useThreadName(first.session, "alpha", "hint", "reply"),
+  );
+  const hinted = renderHook(() =>
+    useThreadName(first.session, "alpha", "hint"),
+  );
+  act(() => hinted.result.current.rename?.("Hint"));
+  expect(linked.result.current).toMatchObject({
+    name: undefined,
+    rename: undefined,
+  });
+  act(() => linked.result.current.found("r1"));
+  expect(linked.result.current.name).toBe("Retro");
+  expect(linked.result.current.rename).toBeDefined();
+  // Without a viewer there is nothing to name.
   expect(
     renderHook(() => useThreadName(tabSession(), "alpha", "r1")).result.current
       .rename,
