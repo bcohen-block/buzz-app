@@ -302,9 +302,9 @@ const visitOwners = new Map<string, { channels: Record<string, Retirement> }>();
 const forgetVisits = (scope: string) => {
   visitOwners.delete(scope);
 };
-// A thread tab's name lasts until the tab is closed, across channel switches
-// and restarts, unlike the layout: a thread's tab takes its name again when
-// it reopens. One record per account/community keeps the 256 newest names,
+// A thread tab's name outlasts its tab, across channel switches, restarts and
+// closing, unlike the layout: a thread's tab takes its name again when it
+// reopens. One record per account/community keeps the 256 newest names,
 // keyed `<channel>:<root>`, "" for a cleared one, oldest first. Leaving the
 // community clears it with its other view state.
 type ThreadTab = Extract<ConversationTab, { kind: "thread" }>;
@@ -336,6 +336,9 @@ const saveThreadTabName = (
   if (existed || name !== undefined)
     writeView(scope, NAMES, Object.fromEntries([...names].slice(-MAX_NAMES)));
 };
+// Provisional tabs whose root their reader replaced: their key named a root
+// that may not be the thread's, so its name is not kept once no tab shows it.
+const superseded = new WeakSet<ThreadTab>();
 function withSavedNames(
   scope: string,
   previous: State,
@@ -380,15 +383,21 @@ function withSavedNames(
     restored = true;
     return { ...tab, name };
   });
-  // A thread no tab shows any more forgets its name: a closed tab, a
-  // provisional tab merged into its root's tab or retargeted to its root.
-  // Another tab of the same thread, in any workspace, keeps it.
+  // A provisional root no tab shows any more forgets its name, once its tab
+  // merged into its root's tab or was retargeted to its root. Another tab of
+  // the same key, in any workspace, keeps it. A closed tab's name stays.
   const held = (tabs: readonly ConversationTab[]) =>
     new Set(
       tabs.flatMap((tab) => (tab.kind === "thread" ? [nameKey(tab)] : [])),
     );
   const kept = held(next.tabs);
-  const released = [...held(previous.tabs)].filter((key) => !kept.has(key));
+  const released = [
+    ...held(
+      previous.tabs.filter(
+        (tab) => tab.kind === "thread" && superseded.has(tab),
+      ),
+    ),
+  ].filter((key) => !kept.has(key));
   if (released.length) {
     const open = held(elsewhere());
     for (const key of released)
@@ -985,6 +994,7 @@ export function useChannelTabState(
           };
         }
         if (tab.rootId === rootId) return state;
+        superseded.add(tab);
         const owner = state.tabs.find(
           (item) =>
             item.kind === "thread" &&
