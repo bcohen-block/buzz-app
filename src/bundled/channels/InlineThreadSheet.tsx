@@ -41,6 +41,14 @@ import type { ChannelSummary } from "../../features/relay/contracts";
 import type { RelaySession } from "../../features/relay/session";
 import type { Seen } from "../../features/seen/service";
 import { Button } from "../../shared/design-system/ui/Button";
+import {
+  ContextMenuRoot,
+  ContextMenuTrigger,
+  MenuItem,
+  MenuPopup,
+} from "../../shared/design-system/ui/Menu";
+import { RenameField } from "../../shared/design-system/ui/RenameField";
+import { useThreadName } from "./useChannelTabState";
 
 /** The reply box's placeholder, guessed from the root's row in the
  * view so the view's composer can turn into it as the sheet opens. The reply
@@ -51,6 +59,87 @@ function guessPlaceholder(rootId: string) {
   );
   const author = row?.querySelector("strong")?.textContent?.trim();
   return author ? `Reply in thread to ${author}` : "Reply in thread";
+}
+
+/** The sheet's title: the thread's name, which it shares with the thread's
+ * tabs, or "Thread". Renamed as a tab is, by double-click, F2 or its menu,
+ * once `rename` is given. */
+function ThreadTitle({
+  name,
+  rename,
+}: {
+  name: string | undefined;
+  rename: ((name: string) => void) | undefined;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const renameAfterMenu = useRef(false);
+  const field = useRef<HTMLSpanElement>(null);
+  const title = useRef<HTMLDivElement>(null);
+  const refocus = useRef(false);
+  const text = name ?? "Thread";
+  useLayoutEffect(() => {
+    if (editing || !refocus.current) return;
+    refocus.current = false;
+    title.current?.focus();
+  }, [editing]);
+  if (!rename) return text;
+  if (editing)
+    return (
+      <span ref={field} className="flex min-w-0">
+        <RenameField
+          name={text}
+          label="Thread name"
+          onDone={(next) => {
+            // Enter and Escape return to the title; leaving keeps focus
+            // where it went.
+            refocus.current = !!field.current?.contains(document.activeElement);
+            setEditing(false);
+            if (next !== undefined) rename(next);
+          }}
+        />
+      </span>
+    );
+  return (
+    <ContextMenuRoot
+      open={menuOpen}
+      onOpenChange={setMenuOpen}
+      onOpenChangeComplete={(open) => {
+        if (open || !renameAfterMenu.current) return;
+        renameAfterMenu.current = false;
+        setEditing(true);
+      }}
+    >
+      <ContextMenuTrigger
+        ref={title}
+        render={<span />}
+        tabIndex={0}
+        onDoubleClick={() => setEditing(true)}
+        onKeyDown={(event) => {
+          if (event.key !== "F2") return;
+          event.preventDefault();
+          setEditing(true);
+        }}
+      >
+        {text}
+      </ContextMenuTrigger>
+      <MenuPopup
+        aria-label="Thread actions"
+        size="compact"
+        finalFocus={() =>
+          renameAfterMenu.current ? false : (title.current ?? false)
+        }
+      >
+        <MenuItem
+          onClick={() => {
+            renameAfterMenu.current = true;
+          }}
+        >
+          Rename thread
+        </MenuItem>
+      </MenuPopup>
+    </ContextMenuRoot>
+  );
 }
 
 /** What a thread of another conversation needs to be read here. */
@@ -170,6 +259,19 @@ export function InlineThreadSheet({
 }) {
   const view = useComposerScope();
   const dock = useComposerDock(view?.handle);
+  // A link to a reply only hints at its root, which may be another thread's:
+  // its name waits until the reader has found the real one.
+  const [foundRoot, setFoundRoot] = useState<string>();
+  const nameRoot =
+    messageId === undefined || messageId === rootId ? rootId : foundRoot;
+  const threadName = useThreadName(session, channelId, nameRoot);
+  const reportRoot = useCallback(
+    (root: string) => {
+      setFoundRoot(root);
+      onResolvedRoot?.(root);
+    },
+    [onResolvedRoot],
+  );
   // Decided once per thread opening; a thread closed mid-intro shows it again.
   const [intro, setIntro] = useState<InlineThreadIntroStep | undefined>(() =>
     introducesInlineThreads(seen) ? 1 : undefined,
@@ -227,7 +329,7 @@ export function InlineThreadSheet({
         }}
         host={host}
         leavesFocus={leavesFocus}
-        title="Thread"
+        title={<ThreadTitle {...threadName} />}
         // The reader runs beneath the header, so the header names where the
         // thread lives, as a thread tab does above its history.
         // A long name ends in an ellipsis inside its own button, which keeps
@@ -278,7 +380,7 @@ export function InlineThreadSheet({
                     composerOpening={composerOpening}
                     opening={opening}
                     focusRequest={focusRequest}
-                    onResolvedRoot={onResolvedRoot}
+                    onResolvedRoot={reportRoot}
                     threadRootId={rootId}
                   />
                   <LayerReader channelId={confirmed.id} />

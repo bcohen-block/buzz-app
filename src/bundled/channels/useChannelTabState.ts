@@ -453,6 +453,31 @@ function createTabStore(scope?: string) {
       if (scope && tab.kind === "thread" && rootKnown(tab))
         saveThreadTabName(scope, nameKey(tab), name.trim());
     },
+    /** Names are saved only for a viewer. */
+    keepsNames: scope !== undefined,
+    /** The name thread `rootId` of `channelId` shows, if it has one. */
+    threadName: (channelId: string, rootId: string) =>
+      (scope && readThreadTabName(scope, `${channelId}:${rootId}`)) ||
+      undefined,
+    /** Names thread `rootId` of `channelId` where it shows: its tabs in every
+     * workspace whose root is known, and later openings. A blank name
+     * restores the automatic title. */
+    renameThread(channelId: string, rootId: string, name: string) {
+      if (!scope) return;
+      const key = `${channelId}:${rootId}`;
+      const shows = (tab: ConversationTab): tab is ThreadTab =>
+        tab.kind === "thread" && nameKey(tab) === key && rootKnown(tab);
+      for (const [page, state] of Object.entries(channels))
+        if (state.tabs.some(shows))
+          this.update(page, (current) => ({
+            ...current,
+            tabs: current.tabs.map((tab) =>
+              shows(tab) ? named(tab, name) : tab,
+            ),
+          }));
+      saveThreadTabName(scope, key, name.trim());
+      for (const listener of listeners) listener();
+    },
     snapshot: () => channels,
     subscribe(listener: () => void) {
       listeners.add(listener);
@@ -490,6 +515,27 @@ function storeOf(session: RelaySession) {
     sessions.set(session, store);
   }
   return store;
+}
+
+/** The name saved for thread `rootId` of `channelId`, and `rename` to change
+ * it wherever the thread shows. Without a viewer, or until the root is known,
+ * there is no name to change. */
+export function useThreadName(
+  session: RelaySession,
+  channelId: string,
+  rootId: string | undefined,
+) {
+  const store = storeOf(session);
+  const name = useSyncExternalStore(store.subscribe, () =>
+    rootId ? store.threadName(channelId, rootId) : undefined,
+  );
+  const rename = useCallback(
+    (next: string) => {
+      if (rootId) store.renameThread(channelId, rootId, next);
+    },
+    [store, channelId, rootId],
+  );
+  return { name, rename: store.keepsNames && rootId ? rename : undefined };
 }
 
 /** A blank name restores the tab's automatic title. A tab whose root is not

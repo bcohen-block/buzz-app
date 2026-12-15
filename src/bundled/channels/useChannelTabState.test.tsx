@@ -23,6 +23,7 @@ import {
   panelTabId,
   rootOfTab,
   useChannelTabState,
+  useThreadName,
 } from "./useChannelTabState";
 import type { ChannelDrawerOpening } from "./useChannelPanels";
 
@@ -1534,6 +1535,35 @@ test.each(["reused tab", "background merge"])(
     expect(loading).toMatchObject([{ root: "r", name: undefined }]);
   },
 );
+
+test("a thread named where no tab shows it, as its sheet is, names its tabs in every workspace", () => {
+  const scope = crypto.randomUUID();
+  const first = launch(scope, "page");
+  const inbox = renderHook(() =>
+    useChannelTabState(first.session, undefined, "page:inbox"),
+  );
+  act(() => {
+    first.tabs.open("alpha", "r1");
+    inbox.result.current.openThreadTab("alpha", "r1", "r1");
+  });
+  const sheet = renderHook(() => useThreadName(first.session, "alpha", "r1"));
+  expect(sheet.result.current.name).toBeUndefined();
+  act(() => sheet.result.current.rename?.("Launch plan"));
+  expect(first.tabs.list("alpha")).toMatchObject([{ name: "Launch plan" }]);
+  expect(inbox.result.current.tabs).toMatchObject([{ name: "Launch plan" }]);
+  // A tab's rename heads the sheet too.
+  act(() => inbox.result.current.renameTab("thread:alpha:r1", "Retro"));
+  expect(sheet.result.current.name).toBe("Retro");
+  // Until its root is known, or without a viewer, there is nothing to name.
+  expect(
+    renderHook(() => useThreadName(first.session, "alpha", undefined)).result
+      .current.rename,
+  ).toBeUndefined();
+  expect(
+    renderHook(() => useThreadName(tabSession(), "alpha", "r1")).result.current
+      .rename,
+  ).toBeUndefined();
+});
 
 test("a scope keeps its 256 newest tab names", () => {
   const scope = crypto.randomUUID();
