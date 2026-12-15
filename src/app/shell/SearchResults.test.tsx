@@ -14775,6 +14775,7 @@ it("keeps a chosen plugin group in Peek while it answers again for the same text
 });
 
 it("finds threads by the names the viewer gave their tabs", async () => {
+  localStorage.clear();
   const relay = keypair(),
     viewer = keypair();
   const wire = scriptedTransport(viewer.pubkey, relay.pubkey);
@@ -14789,12 +14790,16 @@ it("finds threads by the names the viewer gave their tabs", async () => {
         filters.some((filter) => matchFilter(filter as Filter, event)),
       ),
   });
-  const root = "a".repeat(64);
+  const root = "a".repeat(64),
+    other = "c".repeat(64);
   // A name for a thread in a conversation this viewer can't open is left out.
   writeView(owner.session.scope, "tab-names", {
     [`elsewhere:${"b".repeat(64)}`]: "Relay retro",
+    [`launch:${other}`]: "Relay notes",
     [`launch:${root}`]: "Relay upgrade",
   });
+  // The thread chosen before for this text comes first.
+  recordChoice(usage, "relay", `thread:launch:${root}`);
   const open = vi.fn();
   try {
     render(
@@ -14806,17 +14811,32 @@ it("finds threads by the names the viewer gave their tabs", async () => {
         pages={[]}
         openNewMessage={() => {}}
         openConversation={open}
+        usageScope={usage}
       />,
     );
     const threads = await screen.findByRole("group", { name: "Threads" });
     const rows = within(threads).getAllByRole("option");
     expect(rows.map((row) => row.textContent)).toEqual([
       expect.stringMatching(/Relay upgrade.*Thread in Launch room/),
+      expect.stringMatching(/Relay notes.*Thread in Launch room/),
     ]);
-    fireEvent.click(rows[0] as HTMLElement);
-    expect(open).toHaveBeenCalledWith("launch", root, root);
+    expect(
+      within(threads).getByText(/You picked this before/),
+    ).toBeInTheDocument();
+    // A thread match is a result: Messages says none were found only when
+    // nothing else was.
+    // The relay's message search answers with nothing.
+    await act(
+      () => new Promise((done) => setTimeout(done, SEARCH_DEBOUNCE_MS + 50)),
+    );
+    expect(
+      screen.queryByText("No matching messages in accessible conversations."),
+    ).toBeNull();
+    fireEvent.click(rows[1] as HTMLElement);
+    expect(open).toHaveBeenCalledWith("launch", other, other);
   } finally {
     cleanup();
     owner.dispose();
+    localStorage.clear();
   }
 });

@@ -191,6 +191,10 @@ import {
   messagePerson,
 } from "../../features/direct-messages/message-person";
 
+/** A named thread's search key, also its usage pick. */
+const threadKey = (thread: { channelId: string; rootId: string }) =>
+  `thread:${thread.channelId}:${thread.rootId}`;
+
 function conversationName(
   channel: ChannelSummary,
   profiles: ReadonlyMap<string, Profile>,
@@ -1581,6 +1585,18 @@ export function SearchResults({
     (!archiveStatus ||
       archiveStatus === "ready" ||
       archiveStatus === "unavailable");
+  // Threads the viewer named on this device, found by those names
+  // (`savedThreadTabNames`). Only threads in a conversation search lists, so
+  // a row always opens.
+  const namedThreads =
+    parsed.text && session.viewer
+      ? savedThreadTabNames(session.scope).flatMap((thread) => {
+          const channel = channels.find(({ id }) => id === thread.channelId);
+          return channel && rankName(thread.name) !== undefined
+            ? [{ ...thread, channel }]
+            : [];
+        })
+      : [];
   // What the viewer chose before for this typed text. Only candidates that
   // match count, so a stale choice cannot add a row, and an archived DM's
   // pick neither leads nor shadows an older live one.
@@ -1597,6 +1613,7 @@ export function SearchResults({
         .map(({ id }) => `channel:${id}`),
       ...publicChannels.channels.map(({ id }) => `channel:${id}`),
       ...pages.map(({ key }) => key),
+      ...namedThreads.map(threadKey),
       ...supplementAnswers.flatMap(({ rows }) =>
         rows
           .filter((row) => supplements?.pagePresentation(row.target))
@@ -1783,22 +1800,9 @@ export function SearchResults({
     ],
     channelRank,
   ).slice(0, 8);
-  // Threads the viewer named on this device, found by those names: a thread
-  // tab's name outlasts the tab (`savedThreadTabNames`). Only threads in a
-  // conversation search lists, so a row always opens.
-  const threadResults =
-    parsed.text && session.viewer
-      ? byMatch(
-          savedThreadTabNames(session.scope).flatMap((thread) => {
-            const channel = channels.find(({ id }) => id === thread.channelId);
-            return channel && rankName(thread.name) !== undefined
-              ? [{ ...thread, channel }]
-              : [];
-          }),
-          (thread) =>
-            rankOf(thread.name, `thread:${thread.channelId}:${thread.rootId}`),
-        ).slice(0, 8)
-      : [];
+  const threadResults = byMatch(namedThreads, (thread) =>
+    rankOf(thread.name, threadKey(thread)),
+  ).slice(0, 8);
   // Display only; joined rows count the roster they carry.
   const memberCounts = useMemberCounts(session.channels);
   const memberCount = (channel: ChannelSummary) =>
@@ -1979,7 +1983,7 @@ export function SearchResults({
   const threadDestination = (
     thread: (typeof threadResults)[number],
   ): SearchDestination => {
-    const key = `thread:${thread.channelId}:${thread.rootId}`;
+    const key = threadKey(thread);
     const matches = needle
       ? matchName(thread.name, needle)?.positions
       : undefined;
@@ -2903,7 +2907,7 @@ export function SearchResults({
       destinations: threadResults.map(threadDestination),
       best: Math.min(
         ...threadResults.map((thread) =>
-          rankOf(thread.name, `thread:${thread.channelId}:${thread.rootId}`),
+          rankOf(thread.name, threadKey(thread)),
         ),
       ),
     },
@@ -3063,6 +3067,7 @@ export function SearchResults({
         ? "Still searching messages…"
         : directMessageResults.length ||
             chatResults.length ||
+            threadResults.length ||
             channelResults.length ||
             rankedPeople.length ||
             pages.length ||
