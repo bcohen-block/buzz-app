@@ -589,19 +589,23 @@ export function channelTabs(session: RelaySession, navigation?: Navigation) {
       return "closed";
     },
     /** Names thread `rootId`'s tab; an empty name restores its automatic
-     * title. False when it has no tab there whose root is known. */
-    rename(channelId: string, rootId: string, name: string) {
-      const thread = threads(channelId).find(
-        (item) => item.root === rootId && rootKnown(item.tab),
-      );
-      if (!thread) return false;
+     * title. A link's tab whose reader hasn't found its root yet is
+     * "loading" and takes no name. */
+    rename(
+      channelId: string,
+      rootId: string,
+      name: string,
+    ): "renamed" | "missing" | "loading" {
+      const matches = threads(channelId).filter((item) => item.root === rootId);
+      const thread = matches.find((item) => rootKnown(item.tab));
+      if (!thread) return matches.length > 0 ? "loading" : "missing";
       store.update(keyOf("messages", channelId), (state) => ({
         ...state,
         tabs: state.tabs.map((tab) =>
           tab === thread.tab ? named(tab, name) : tab,
         ),
       }));
-      return true;
+      return "renamed";
     },
   };
 }
