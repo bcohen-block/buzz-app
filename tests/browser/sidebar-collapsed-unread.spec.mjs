@@ -53,15 +53,14 @@ test("collapsed headings follow unread, confirmed mute and read changes", async 
   // A renamable heading's click waits out the double-click window before it
   // toggles, and a quiet or dark-mode unread title looks the same either way,
   // so wait for the rows before the next click.
-  const disclose = async (open) => {
-    await summary.click();
-    if (open) await expect(beta).toBeVisible();
-    else await expect(beta).toBeHidden();
+  const disclose = async (open, heading = summary, rows = beta) => {
+    await heading.click();
+    if (open) await expect(rows).toBeVisible();
+    else await expect(rows).toBeHidden();
   };
   await expect(badge).toHaveCount(1);
   await expectQuiet();
-  await summary.click();
-  await expect(beta).toBeHidden();
+  await disclose(false);
   for (const mode of ["light", "dark"]) {
     await page.evaluate((mode) => {
       localStorage.setItem("buzz-appearance.v1", mode);
@@ -138,6 +137,7 @@ test("collapsed headings follow unread, confirmed mute and read changes", async 
   );
   await expect(badge).toHaveCount(1);
   await expect(title).toHaveCSS("color", await ink("text-navigation-unread"));
+  await expect(title).toHaveCSS("font-weight", "600");
   await expect(beta).toBeHidden();
   // A built-in heading owns unread paint when a conversation moves home.
   await summary.press("Enter");
@@ -155,14 +155,14 @@ test("collapsed headings follow unread, confirmed mute and read changes", async 
   // The old row can still take up space during the move and shift Team.
   await expect(beta).toHaveCount(0);
   const teamSummary = team.locator("summary");
-  await teamSummary.click();
-  // A renamable heading's click waits out a double-click before it collapses,
-  // and Enter cancels that wait, so let the collapse land first.
-  await expect(unfiled).toBeHidden();
-  await expect(teamSummary.getByText("Team", { exact: true })).toHaveCSS(
+  // Enter would cancel a pending click, so let the collapse land first.
+  await disclose(false, teamSummary, unfiled);
+  const teamTitle = teamSummary.getByText("Team", { exact: true });
+  await expect(teamTitle).toHaveCSS(
     "color",
     await ink("text-navigation-unread"),
   );
+  await expect(teamTitle).toHaveCSS("font-weight", "600");
   await teamSummary.press("Enter");
   await expect(unfiled).toBeVisible();
 });
