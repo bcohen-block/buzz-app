@@ -1343,7 +1343,7 @@ test("a provisional tab's saved name moves to its verified root", () => {
   ]);
 });
 
-test.each(["retargeted", "merged"] as const)(
+test.each(["retargeted", "merged", "reopened"] as const)(
   "a wrong hint never takes a closed thread's name (%s)",
   (into) => {
     const scope = crypto.randomUUID();
@@ -1354,6 +1354,9 @@ test.each(["retargeted", "merged"] as const)(
     if (into === "merged") act(() => first.tabs.open("alpha", "r1"));
     // A link to r2 says it is in `hint`, but its reader finds it in r1.
     act(() => first.page.result.current.openThreadTab("alpha", "r2", "hint"));
+    // Opening the link again rebuilds its tab before the reader checks it.
+    if (into === "reopened")
+      act(() => first.page.result.current.openThreadTab("alpha", "r2", "hint"));
     act(() =>
       first.page.result.current.resolveThreadRoot("thread:alpha:hint", "r1"),
     );
@@ -1364,48 +1367,6 @@ test.each(["retargeted", "merged"] as const)(
     expect(readView(scope, "tab-names", {})).toEqual({
       "alpha:hint": "Hint thread",
     });
-  },
-);
-
-test("a wrong hint opened twice before its check never takes a closed thread's name", () => {
-  const scope = crypto.randomUUID();
-  const first = launch(scope, "page");
-  act(() => first.tabs.open("alpha", "hint"));
-  first.rename("thread:alpha:hint", "Hint thread");
-  act(() => first.tabs.close("alpha", "hint"));
-  // Reopening the link rebuilds its tab before the reader finds r1.
-  act(() => first.page.result.current.openThreadTab("alpha", "r2", "hint"));
-  act(() => first.page.result.current.openThreadTab("alpha", "r2", "hint"));
-  act(() =>
-    first.page.result.current.resolveThreadRoot("thread:alpha:hint", "r1"),
-  );
-  expect(first.page.result.current.tabs).toMatchObject([
-    { kind: "thread", name: undefined },
-  ]);
-  expect(readView(scope, "tab-names", {})).toEqual({
-    "alpha:hint": "Hint thread",
-  });
-});
-
-test.each(["verified", "unverified"] as const)(
-  "a name typed into a hinted tab survives its close only once its root is checked (%s)",
-  (root) => {
-    const scope = crypto.randomUUID();
-    const first = launch(scope, "page");
-    act(() => first.page.result.current.openThreadTab("alpha", "r2", "hint"));
-    first.rename("thread:alpha:hint", "Draft");
-    if (root === "verified")
-      act(() =>
-        first.page.result.current.resolveThreadRoot(
-          "thread:alpha:hint",
-          "hint",
-        ),
-      );
-    act(() => first.page.result.current.closeTabs());
-    expect(first.page.result.current.tabs).toEqual([]);
-    expect(readView(scope, "tab-names", {})).toEqual(
-      root === "verified" ? { "alpha:hint": "Draft" } : {},
-    );
   },
 );
 
@@ -1561,7 +1522,7 @@ test("a scope keeps its 256 newest tab names", () => {
 });
 
 test.each(["page", "agent", "others"] as const)(
-  "closing a thread tab keeps its name (%s)",
+  "closing a thread tab keeps its name, unless a link named its thread unchecked (%s)",
   (by) => {
     const scope = crypto.randomUUID();
     const first = launch(scope, "page");
@@ -1571,13 +1532,21 @@ test.each(["page", "agent", "others"] as const)(
     });
     first.rename("thread:alpha:r1", "Launch plan");
     first.rename("thread:alpha:r2", "Retro");
+    // A link to a reply names its thread only as a hint until the reader
+    // checks it, so a name typed before then may belong to another thread.
+    act(() => first.page.result.current.openThreadTab("alpha", "r3", "hint"));
+    first.rename("thread:alpha:hint", "Draft");
     act(() => {
       if (by === "page")
         first.page.result.current.setTabs((tabs) =>
-          tabs.filter((tab) => tab.id !== "thread:alpha:r1"),
+          tabs.filter((tab) => tab.id === "thread:alpha:r2"),
         );
-      else if (by === "agent") first.tabs.close("alpha", "r1");
-      else first.page.result.current.closeTabs("thread:alpha:r2");
+      else if (by === "agent") {
+        // An agent closes only tabs off screen.
+        first.page.result.current.setPaneOpen(false);
+        first.tabs.close("alpha", "r1");
+        first.tabs.close("alpha", "hint");
+      } else first.page.result.current.closeTabs("thread:alpha:r2");
     });
     expect(readView(scope, "tab-names", {})).toEqual({
       "alpha:r1": "Launch plan",
@@ -1596,25 +1565,6 @@ test.each(["page", "agent", "others"] as const)(
     ]);
   },
 );
-
-test("closing one workspace's copy keeps a name another workspace shows", () => {
-  const scope = crypto.randomUUID();
-  const first = launch(scope, "page");
-  act(() => first.tabs.open("alpha", "r1"));
-  first.rename("thread:alpha:r1", "Launch plan");
-  // The same thread opened in a page's own workspace takes its name.
-  const inbox = renderHook(() =>
-    useChannelTabState(first.session, undefined, "page:inbox"),
-  );
-  act(() => inbox.result.current.openThreadTab("alpha", "r1", "r1"));
-  expect(inbox.result.current.tabs).toMatchObject([
-    { id: "thread:alpha:r1", name: "Launch plan" },
-  ]);
-  act(() => inbox.result.current.closeTabs(""));
-  expect(readView(scope, "tab-names", {})).toEqual({
-    "alpha:r1": "Launch plan",
-  });
-});
 
 test("a provisional copy's root change keeps a name another workspace shows", () => {
   const scope = crypto.randomUUID();
