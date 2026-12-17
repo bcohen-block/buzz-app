@@ -620,7 +620,9 @@ function restoreLayouts(scope: string, channels: Record<string, State>) {
       for (const [target, root, anchor] of layout[pane]) {
         const id = threadId(target, root);
         if (unique.has(id)) continue;
-        const name = names.get(`${target}:${root}`);
+        // A tab saved before its reader found the root holds only a link's
+        // hint, which may name another thread, so it waits for its reader.
+        const name = anchor ? undefined : names.get(`${target}:${root}`);
         unique.set(id, {
           id,
           kind: "thread",

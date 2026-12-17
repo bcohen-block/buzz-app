@@ -1725,33 +1725,46 @@ test.each(["retargeted", "merged", "found at its hint"])(
   },
 );
 
-test.each(["reused tab", "background merge"])(
+test.each(["reused tab", "background merge", "restart"])(
   "a wrong hint never lends its name to another thread (%s)",
   (via) => {
     const scope = crypto.randomUUID();
-    const { page, tabs, rename } = launch(scope);
-    const state = () => page.result.current;
-    act(() => tabs.open("alpha", "r"));
-    rename("thread:alpha:r", "Retro");
-    if (via === "background merge") act(() => tabs.close("alpha", "r"));
-    act(() => state().openThreadTab("alpha", "reply-s", "r"));
+    // Saved layouts keep only event ids.
+    const [r, s, replyS, replyR, guess] = [
+      "1".repeat(64),
+      "2".repeat(64),
+      "5".repeat(64),
+      "6".repeat(64),
+      "7".repeat(64),
+    ];
+    let window = launch(scope);
+    const state = () => window.page.result.current;
+    act(() => window.tabs.open("alpha", r));
+    window.rename(`thread:alpha:${r}`, "Retro");
+    if (via !== "reused tab") act(() => window.tabs.close("alpha", r));
+    act(() => state().openThreadTab("alpha", replyS, r));
     if (via === "background merge") {
-      act(() => state().openThreadTab("alpha", "reply-r", "guess"));
-      act(() => state().select("thread:alpha:r"));
-      act(() => state().resolveThreadRoot("thread:alpha:guess", "r"));
+      act(() => state().openThreadTab("alpha", replyR, guess));
+      act(() => state().select(`thread:alpha:${r}`));
+      act(() => state().resolveThreadRoot(`thread:alpha:${guess}`, r));
     }
-    const loading = tabs.list("alpha");
-    act(() => state().resolveThreadRoot("thread:alpha:r", "s"));
+    if (via === "restart") {
+      // The reply's tab comes back from the saved layout still unverified.
+      window.page.unmount();
+      window = launch(scope);
+    }
+    const loading = window.tabs.list("alpha");
+    act(() => state().resolveThreadRoot(`thread:alpha:${r}`, s));
     act(() => state().closeTabs(""));
     act(() => {
-      tabs.open("alpha", "r");
-      tabs.open("alpha", "s");
+      window.tabs.open("alpha", r);
+      window.tabs.open("alpha", s);
     });
-    expect(tabs.list("alpha")).toMatchObject([
-      { root: "r", name: "Retro" },
-      { root: "s", name: undefined },
+    expect(window.tabs.list("alpha")).toMatchObject([
+      { root: r, name: "Retro" },
+      { root: s, name: undefined },
     ]);
-    expect(loading).toMatchObject([{ root: "r", name: undefined }]);
+    expect(loading).toMatchObject([{ root: r, name: undefined }]);
   },
 );
 
