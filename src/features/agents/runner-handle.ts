@@ -24,7 +24,11 @@ import {
   watchSummaries,
   type WriteOptions,
 } from "./attention-objects";
-import type { AttentionSpend } from "./attention-spend";
+import type {
+  AttentionActivity,
+  AttentionSpend,
+  RemovalSource,
+} from "./attention-spend";
 import type { LocalAgentActivity } from "./local-activity";
 import type { AgentKey } from "./membership";
 import {
@@ -94,6 +98,7 @@ export type RunnerHandleHost = {
     apply: (record: AgentRecord) => AgentRecord | Promise<AgentRecord>,
     checked?: boolean,
     revision?: Revision,
+    removal?: RemovalSource,
   ): Promise<AgentRecord>;
   protection?(agent: Agent): AgentHandle["protection"];
   agentTypes(): ReturnType<NonNullable<AgentHandle["agentTypes"]>>;
@@ -123,7 +128,14 @@ export type RunnerHandleHost = {
   handoff(agent: Agent, handoff: AgentHandoff): void;
   /** Whether the agent's threads in the channel have sessions of their own. */
   threadsApart?(agent: Agent, channelId: string): boolean | undefined;
-  isTaskThread?(agent: Agent, channelId: string, root: string): boolean;
+  /** Whether the thread is a saved routed-subthread anchor for the agent. */
+  isRoutedSubthread?(agent: Agent, channelId: string, root: string): boolean;
+  /** As `AgentHandle.quietOwnerMentions`, for this agent's owner. */
+  quietOwnerMentions?(
+    agent: Agent,
+    channelId: string,
+    root?: string,
+  ): Readonly<{ hint?: string }> | undefined;
   /** The instructions plugins give the agent's turns now. */
   instructions?(
     agent: Agent,
@@ -150,8 +162,8 @@ export type RunnerHandleHost = {
   settings?(): DeviceSettings | undefined;
   /** The owner's Bestie as the agent's run handle offers it. */
   bestie(agent: Agent): ReturnType<NonNullable<AgentHandle["bestie"]>>;
-  /** Whether watch classifiers can run here. */
-  classifier(): ClassifierAvailability;
+  /** Whether watch classifiers can run in `community`, the agent's. */
+  classifier(community: string): ClassifierAvailability;
   /** Signs and reads as each agent; absent where agents cannot run. */
   custody:
     | Pick<
@@ -176,6 +188,7 @@ export type RunnerHandleHost = {
   remembered(key: AgentKey, slug: string, body: string | null): void;
   /** What each of the agent's watches spent over the last week. */
   spend?(key: AgentKey, signal: AbortSignal): Promise<AttentionSpend>;
+  recentAttention?(key: AgentKey): Promise<readonly AttentionActivity[]>;
 };
 
 /** Runner wake-queue inspection and cancellation exposed through AgentAttention. */
@@ -255,7 +268,11 @@ function createRunnerAttention(
   return guarded(
     {
       enabled: () => host.attentionShown(),
-      classifier: () => host.classifier(),
+      // The community its classifiers run in, so the answer matches them.
+      classifier: () => {
+        const agent = host.agent(key);
+        return agent ? host.classifier(agent.relay) : "unavailable";
+      },
       show: async (slug: string, interest?: string) => {
         const result = await show(record(), slug, seconds(), interest);
         const object = result.object;
@@ -313,6 +330,13 @@ function createRunnerAttention(
       interests: (search?: string) => interestIds(record(), search),
       watches: (filter: WatchFilter = {}) =>
         watchSummaries(record(), filter, seconds()),
+      ...(host.recentAttention && {
+        recentActivity: async () => {
+          const result = (await host.recentAttention?.(key)) ?? [];
+          lifetime.throwIfAborted();
+          return result;
+        },
+      }),
       ...(host.spend && {
         spend: () =>
           (host.spend as NonNullable<RunnerHandleHost["spend"]>)(key, lifetime),
@@ -395,6 +419,8 @@ function createRunnerAttention(
             return next;
           },
           true,
+          undefined,
+          value === null ? { ...options.removal, actor: "agent" } : undefined,
         );
         return { ...(await show(after, slug, seconds())), existed };
       },
@@ -418,6 +444,10 @@ export function createRunnerHandle(
   const settings = run ? host.settings?.() : undefined;
   const workspaces = run ? host.workspaces?.(agent) : undefined;
   const creations = new Map<string, (event: RelayEvent) => void>();
+  const isRoutedSubthread = (channelId: string, root: string) => {
+    lifetime.throwIfAborted();
+    return host.isRoutedSubthread?.(agent, channelId, root) ?? false;
+  };
   const handle = guarded(
     {
       protection: protection && {
@@ -585,9 +615,12 @@ export function createRunnerHandle(
           lifetime.throwIfAborted();
           return host.threadsApart?.(agent, channelId);
         },
-        isTaskThread: (channelId: string, root: string) => {
+        isRoutedSubthread,
+        // Deprecated name, kept for plugins written against older hosts.
+        isTaskThread: isRoutedSubthread,
+        quietOwnerMentions: (channelId: string, root?: string) => {
           lifetime.throwIfAborted();
-          return host.isTaskThread?.(agent, channelId, root) ?? false;
+          return host.quietOwnerMentions?.(agent, channelId, root);
         },
         // The control outlives this call, so each of its calls checks the
         // run's lifetime, and set again once it has read the agents.
