@@ -337,6 +337,12 @@ function withSavedNames(scope: string, previous: State, next: State): State {
     const prior = previous.tabs.find(
       (item): item is ThreadTab => item.kind === "thread" && item.id === tab.id,
     );
+    // Reuse or a late merge can leave a name on a still-unverified tab.
+    // Drop the display name without writing a clear for the hinted root.
+    if (!rootKnown(tab) && tab.name) {
+      restored = true;
+      return { ...tab, name: undefined };
+    }
     const key = nameKey(tab);
     // A link's tab whose reader confirms the link's root takes its name now.
     if (
@@ -946,7 +952,8 @@ export function useChannelTabState(
           selected && (tabPane(tab) === "main" || state.paneOpen);
         // A name given to the tab, or saved for it since by another copy,
         // survives an owner never named. A link's hint has none to give.
-        const saved = store.savedName(owner);
+        const saved =
+          foreground || rootKnown(owner) ? store.savedName(owner) : undefined;
         const name =
           owner.name ??
           ((saved ??
