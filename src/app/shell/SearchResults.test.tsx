@@ -14801,6 +14801,7 @@ it("finds threads by the names the viewer gave their tabs", async () => {
     [`launch:${other}`]: "Relay notes",
     [`launch:${root}`]: "Relay upgrade",
     [`lobby:${"d".repeat(64)}`]: "Relay lobby",
+    [`quiet:${"e".repeat(64)}`]: "Relay quiet",
   });
   // An open channel read without joining is served by get() alone, never
   // listed; its thread tabs take names too.
@@ -14810,12 +14811,18 @@ it("finds threads by the names the viewer gave their tabs", async () => {
     channelType: "stream",
     viewerMembership: { pubkey: viewer.pubkey, joined: false },
   } as ChannelSummary;
+  // One the viewer hid stays out, as it does from the channel list.
+  const quiet = { ...lobby, id: "quiet", name: "Quiet", hidden: true as const };
   const session = {
     ...owner.session,
     channels: {
       ...owner.session.channels,
       get: (id: string) =>
-        id === "lobby" ? lobby : owner.session.channels.get?.(id),
+        id === "lobby"
+          ? lobby
+          : id === "quiet"
+            ? quiet
+            : owner.session.channels.get?.(id),
     },
   };
   // The thread chosen before for this text comes first.

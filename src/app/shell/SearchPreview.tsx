@@ -174,9 +174,10 @@ async function readLines(
     const where = { kinds: SEARCH_KINDS, "#h": [target.channelId] };
     const [root, replies] = await Promise.all([
       read({ ...where, ids: [target.rootId], limit: 1 }),
-      read({ ...where, "#e": [target.rootId], limit: THREAD_REPLIES + 1 }),
+      // A page, not just two: messages that only quote the root name it too,
+      // and are dropped below.
+      read({ ...where, "#e": [target.rootId], limit: SUCCESSOR_PAGE }),
     ]);
-    // A message that only quotes the root names it too, but isn't a reply.
     const latest = replies
       .filter((line) => line.threadRootId === target.rootId)
       .sort(chronological)
