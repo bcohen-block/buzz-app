@@ -1323,23 +1323,26 @@ test.each(["agent", "page"] as const)(
   },
 );
 
-test("clearing a thread's name in one workspace sticks after another named it", () => {
-  const scope = crypto.randomUUID();
-  const { page, session } = launch(scope, "page");
-  const solo = renderHook(() => useChannelTabState(session, "alpha", "solo"));
-  act(() => page.result.current.openThreadTab("alpha", "r1", "r1"));
-  act(() => solo.result.current.openThreadTab("alpha", "r1", "r1"));
-  act(() => solo.result.current.renameTab("thread:alpha:r1", "Retro"));
-  act(() => solo.result.current.closeTabs(""));
-  // This copy never showed the name, so clearing it changes nothing on
-  // screen; it still clears the saved one.
-  act(() => page.result.current.renameTab("thread:alpha:r1", ""));
-  act(() => page.result.current.closeTabs(""));
-  act(() => page.result.current.openThreadTab("alpha", "r1", "r1"));
-  expect(page.result.current.tabs).toMatchObject([
-    { id: "thread:alpha:r1", name: undefined },
-  ]);
-});
+test.each(["agent", "page"] as const)(
+  "clearing a thread's name in one workspace sticks after another named it (%s)",
+  (by) => {
+    const scope = crypto.randomUUID();
+    const { page, session, rename } = launch(scope, by);
+    const solo = renderHook(() => useChannelTabState(session, "alpha", "solo"));
+    act(() => page.result.current.openThreadTab("alpha", "r1", "r1"));
+    act(() => solo.result.current.openThreadTab("alpha", "r1", "r1"));
+    act(() => solo.result.current.renameTab("thread:alpha:r1", "Retro"));
+    act(() => solo.result.current.closeTabs(""));
+    // This copy never showed the name, so clearing it changes nothing on
+    // screen; it still clears the saved one.
+    rename("thread:alpha:r1", "");
+    act(() => page.result.current.closeTabs(""));
+    act(() => page.result.current.openThreadTab("alpha", "r1", "r1"));
+    expect(page.result.current.tabs).toMatchObject([
+      { id: "thread:alpha:r1", name: undefined },
+    ]);
+  },
+);
 
 test.each(["retargeted", "merged", "found at its hint"])(
   "a link's tab takes and gives no name until its reader finds the root (%s)",
