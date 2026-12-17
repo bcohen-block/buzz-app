@@ -67,11 +67,17 @@ function guessPlaceholder(rootId: string) {
 function ThreadTitle({
   name,
   rename,
+  onEdit,
 }: {
   name: string | undefined;
   rename: ((name: string) => void) | undefined;
+  /** Called as a rename begins. */
+  onEdit(): void;
 }) {
   const [editing, setEditing] = useState(false);
+  useLayoutEffect(() => {
+    if (editing) onEdit();
+  }, [editing, onEdit]);
   const [menuOpen, setMenuOpen] = useState(false);
   const renameAfterMenu = useRef(false);
   const field = useRef<HTMLSpanElement>(null);
@@ -286,6 +292,12 @@ export function InlineThreadSheet({
   revealFocus.current = revealsFocus;
   const openedBy = useRef(opening);
   openedBy.current = opening;
+  // A rename begun while the thread loads keeps the keyboard; a sheet opened
+  // without a navigation opening has no other sign the user moved on.
+  const renamed = useRef(false);
+  const renaming = useCallback(() => {
+    renamed.current = true;
+  }, []);
   // A visit a page may claim is offered before the sheet draws: the view
   // beneath stays as it is until no page takes it, so a claimed thread opens
   // straight to its page.
@@ -331,7 +343,7 @@ export function InlineThreadSheet({
         }}
         host={host}
         leavesFocus={leavesFocus}
-        title={<ThreadTitle name={name} rename={rename} />}
+        title={<ThreadTitle name={name} rename={rename} onEdit={renaming} />}
         // The reader runs beneath the header, so the header names where the
         // thread lives, as a thread tab does above its history.
         // A long name ends in an ellipsis inside its own button, which keeps
@@ -351,7 +363,11 @@ export function InlineThreadSheet({
         quick={{
           placeholder,
           onReveal: () => {
-            if (revealFocus.current && !openedBy.current?.interrupted)
+            if (
+              revealFocus.current &&
+              !openedBy.current?.interrupted &&
+              !renamed.current
+            )
               setFocusRequest(1);
           },
         }}

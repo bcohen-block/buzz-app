@@ -82,6 +82,7 @@ const owner = createRelaySession(
       (
         await Promise.all(
           filters.map(async (filter) => {
+            if (filter.thread_window && filter["#e"]) await threadsHeld;
             if (filter.thread_window)
               return threadWindowPage(
                 {
@@ -196,8 +197,20 @@ const panels = {
   resolve: (target: string) =>
     profilePanel.matches(target) ? profilePanel : undefined,
 };
+// A test can hold thread reads to act while a thread is still loading.
+let threadsHeld: Promise<void> | undefined;
+let releaseThreads = () => {};
 Object.assign(window, {
   bestieFixture: {
+    holdThreads() {
+      threadsHeld = new Promise((resolve) => {
+        releaseThreads = () => {
+          threadsHeld = undefined;
+          resolve();
+        };
+      });
+    },
+    releaseThreads: () => releaseThreads(),
     back: navigator.back,
     forward: navigator.forward,
     target: () => navigator.snapshot().entry.target,

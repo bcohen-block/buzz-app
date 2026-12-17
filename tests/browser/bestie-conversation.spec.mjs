@@ -369,6 +369,34 @@ test("Bestie main and thread messages open the shared forwarding dialog", async 
 test.describe("Inline", () => {
   test.use({ threadPlacement: "inline" });
 
+  test("a rename started while the thread loads keeps its focus", async ({
+    page,
+  }) => {
+    await page.goto("/tests/fixtures/bestie-conversation.html");
+    const surface = page.locator("[data-details-sheet-surface]");
+    await page.evaluate(() => window.bestieFixture.holdThreads());
+    await page
+      .getByRole("button", { name: "View thread: 1 reply" })
+      .first()
+      .click();
+    await surface.getByText("Thread", { exact: true }).dblclick();
+    const field = page.getByRole("textbox", { name: "Thread name" });
+    await field.fill("Launch");
+    await expect(page.locator("[data-revealed]")).toHaveCount(0);
+    await page.evaluate(() => window.bestieFixture.releaseThreads());
+    await expect(page.locator("[data-revealed]")).toHaveCount(1);
+    // The reply box doesn't take focus from a rename under way.
+    await expect(field).toBeFocused();
+    await page.keyboard.type(" plan");
+    await page.keyboard.press("Enter");
+    await expect(
+      surface.getByRole("heading", { name: "Launch plan", exact: true }),
+    ).toBeVisible();
+    await expect(
+      surface.getByRole("textbox", { name: "Reply to thread" }),
+    ).toHaveText("");
+  });
+
   test("Bestie opens threads over its composer and expands details in place", async ({
     page,
   }) => {
