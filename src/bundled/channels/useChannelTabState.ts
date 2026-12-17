@@ -447,13 +447,6 @@ function createTabStore(scope?: string) {
     /** A thread's saved name, "" once cleared, or undefined if never named. */
     savedName: (tab: ThreadTab) =>
       scope ? readThreadTabName(scope, nameKey(tab)) : undefined,
-    /** Saves a name the viewer or an agent gave a verified thread, "" for a
-     * clear. A copy that never showed another copy's name changes nothing on
-     * screen when cleared, so the change alone can't carry the clear. */
-    saveName(tab: ConversationTab, name: string) {
-      if (scope && tab.kind === "thread" && rootKnown(tab))
-        saveThreadTabName(scope, nameKey(tab), name.trim());
-    },
     /** Names are saved only for a viewer. */
     keepsNames: scope !== undefined,
     /** The name thread `rootId` of `channelId` shows, if it has one. */
@@ -478,6 +471,20 @@ function createTabStore(scope?: string) {
           }));
       saveThreadTabName(scope, key, name.trim());
       for (const listener of listeners) listener();
+    },
+    renameTab(page: string, id: string, name: string) {
+      const tab = channels[page]?.tabs.find((item) => item.id === id);
+      if (tab?.kind !== "thread" || !rootKnown(tab)) return;
+      if (scope) {
+        this.renameThread(tab.channelId, rootOfTab(tab), name);
+        return;
+      }
+      this.update(page, (state) => ({
+        ...state,
+        tabs: state.tabs.map((item) =>
+          item === tab ? named(tab, name) : item,
+        ),
+      }));
     },
     snapshot: () => channels,
     subscribe(listener: () => void) {
@@ -529,8 +536,8 @@ export function useThreadName(
   messageId?: string,
 ) {
   const [foundRoot, found] = useState<string>();
-  const rootId =
-    messageId === undefined || messageId === hint ? hint : foundRoot;
+  // A bare link uses its message as the hint, even when it is a reply.
+  const rootId = messageId === undefined ? hint : foundRoot;
   const store = storeOf(session);
   const name = useSyncExternalStore(store.subscribe, () =>
     rootId ? store.threadName(channelId, rootId) : undefined,
@@ -677,13 +684,7 @@ export function channelTabs(session: RelaySession, navigation?: Navigation) {
       const matches = threads(channelId).filter((item) => item.root === rootId);
       const thread = matches.find((item) => rootKnown(item.tab));
       if (!thread) return matches.length > 0 ? "loading" : "missing";
-      store.update(keyOf("messages", channelId), (state) => ({
-        ...state,
-        tabs: state.tabs.map((tab) =>
-          tab === thread.tab ? named(tab, name) : tab,
-        ),
-      }));
-      store.saveName(thread.tab, name);
+      store.renameTab(keyOf("messages", channelId), thread.tab.id, name);
       return "renamed";
     },
   };
@@ -1232,15 +1233,8 @@ export function useChannelTabState(
     [key, snapshot],
   );
   const renameTab = useCallback(
-    (id: string, name: string) => {
-      const tab = store.snapshot()[key]?.tabs.find((item) => item.id === id);
-      update((s) => ({
-        ...s,
-        tabs: s.tabs.map((item) => (item.id === id ? named(item, name) : item)),
-      }));
-      if (tab) store.saveName(tab, name);
-    },
-    [key, store, update],
+    (id: string, name: string) => store.renameTab(key, id, name),
+    [key, store],
   );
   const setSidePanel = useCallback(
     (sidePanel: boolean) =>

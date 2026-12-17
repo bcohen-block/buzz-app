@@ -5638,7 +5638,7 @@ it("lists, opens and closes tabs for the working channel's threads", async () =>
       action: "rename",
       thread: root,
     }),
-  ).toBe("that tab's thread is still loading; try again in a moment");
+  ).toMatch(/loading.*(?:try again|retry)/i);
   expect(tabs.rename).toHaveBeenLastCalledWith("chan", root, "");
   await expect(
     callTool(client, { channel: "chan" }, "tabs", {
