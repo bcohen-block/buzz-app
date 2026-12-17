@@ -339,7 +339,8 @@ const readThreadTabName = (scope: string, key: string) => {
   const name = savedNames(scope).get(key);
   return typeof name === "string" ? name : undefined;
 };
-/** Saves a name as the newest; undefined forgets it. */
+/** Saves a name as the newest; undefined forgets it. False when storage
+ * refused the write. */
 const saveThreadTabName = (
   scope: string,
   key: string,
@@ -348,8 +349,9 @@ const saveThreadTabName = (
   const names = savedNames(scope);
   const existed = names.delete(key);
   if (name !== undefined) names.set(key, name);
-  if (existed || name !== undefined)
-    writeView(scope, NAMES, Object.fromEntries([...names].slice(-MAX_NAMES)));
+  return existed || name !== undefined
+    ? writeView(scope, NAMES, Object.fromEntries([...names].slice(-MAX_NAMES)))
+    : true;
 };
 function withSavedNames(scope: string, previous: State, next: State): State {
   if (next.tabs === previous.tabs) return next;
@@ -811,11 +813,16 @@ function createTabStore(scope?: string) {
       scope ? readThreadTabName(scope, nameKey(tab)) : undefined,
     /** Saves a name the viewer or an agent gave a verified thread, "" for a
      * clear. A copy that never showed another copy's name changes nothing on
-     * screen when cleared, so the change alone can't carry the clear. */
+     * screen when cleared, so the change alone can't carry the clear. False
+     * when a viewer's name can't be saved: storage refused it, or this store
+     * may no longer write. The caller then leaves the tab as it was, so a name
+     * never shows that won't come back. */
     saveName(tab: ConversationTab, name: string) {
+      if (!scope || tab.kind !== "thread" || !rootKnown(tab)) return true;
       const durable = durableScope();
-      if (durable && tab.kind === "thread" && rootKnown(tab))
-        saveThreadTabName(durable, nameKey(tab), cleanName(name));
+      return (
+        !!durable && saveThreadTabName(durable, nameKey(tab), cleanName(name))
+      );
     },
     snapshot: () => channels,
     subscribe(listener: () => void) {
@@ -998,22 +1005,23 @@ export function channelTabs(session: RelaySession, navigation?: Navigation) {
     },
     /** Names thread `rootId`'s tab; an empty name restores its automatic
      * title. A link's tab whose reader hasn't found its root yet is
-     * "loading" and takes no name. */
+     * "loading" and takes no name; one that can't be saved is "unsaved" and
+     * keeps the name it had. */
     rename(
       channelId: string,
       rootId: string,
       name: string,
-    ): "renamed" | "missing" | "loading" {
+    ): "renamed" | "missing" | "loading" | "unsaved" {
       const matches = threads(channelId).filter((item) => item.root === rootId);
       const thread = matches.find((item) => rootKnown(item.tab));
       if (!thread) return matches.length > 0 ? "loading" : "missing";
+      if (!store.saveName(thread.tab, name)) return "unsaved";
       store.update(keyOf("messages", channelId), (state) => ({
         ...state,
         tabs: state.tabs.map((tab) =>
           tab === thread.tab ? named(tab, name) : tab,
         ),
       }));
-      store.saveName(thread.tab, name);
       return "renamed";
     },
   };
@@ -1561,14 +1569,16 @@ export function useChannelTabState(
     },
     [key, snapshot],
   );
+  /** False when the name can't be saved, leaving the tab as it was. */
   const renameTab = useCallback(
     (id: string, name: string) => {
       const tab = store.snapshot()[key]?.tabs.find((item) => item.id === id);
+      if (!tab || !store.saveName(tab, name)) return false;
       update((s) => ({
         ...s,
         tabs: s.tabs.map((item) => (item.id === id ? named(item, name) : item)),
       }));
-      if (tab) store.saveName(tab, name);
+      return true;
     },
     [key, store, update],
   );
