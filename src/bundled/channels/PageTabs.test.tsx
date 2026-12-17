@@ -942,6 +942,24 @@ it.each(["inline", "side"] as const)(
         screen.getByRole("button", { name: "Rename thread" }),
       ).toBeVisible();
       act(() => workspace.current?.closeMessage());
+      // A link that names its own root, or View replies, needs no finding:
+      // the sheet can be renamed at once.
+      expect(
+        openMessage({
+          channelId: "beta",
+          messageId: "root",
+          threadRootId: "root",
+        }),
+      ).toBe(true);
+      expect(
+        screen.getByRole("button", { name: "Rename thread" }),
+      ).toBeVisible();
+      act(() => workspace.current?.closeMessage());
+      fireEvent.click(screen.getByRole("button", { name: "View replies" }));
+      expect(
+        screen.getByRole("button", { name: "Rename thread" }),
+      ).toBeVisible();
+      act(() => workspace.current?.closeMessage());
     } else {
       act(() => workspace.current?.closeMessage());
       expect(
