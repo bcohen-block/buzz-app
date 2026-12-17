@@ -83,7 +83,7 @@ function ThreadTitle({
     refocus.current = false;
     title.current?.focus();
   }, [editing]);
-  if (!rename) return text;
+  if (!rename) return <span className="block truncate">{text}</span>;
   if (editing)
     return (
       <span ref={field} className="flex min-w-0">
@@ -112,7 +112,7 @@ function ThreadTitle({
     >
       <ContextMenuTrigger
         ref={title}
-        render={<span />}
+        render={<span className="block truncate" />}
         tabIndex={0}
         onDoubleClick={() => setEditing(true)}
         onKeyDown={(event) => {
