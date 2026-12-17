@@ -1668,8 +1668,8 @@ test.each(["agent", "page"] as const)(
     expect(readView(scope, "tab-names", undefined)).toBeUndefined();
     // This window still shows the name, in its sheet as in its tab.
     expect(
-      renderHook(() => useThreadName(old.session, "alpha", root)).result
-        .current.name,
+      renderHook(() => useThreadName(old.session, "alpha", root)).result.current
+        .name,
     ).toBe("Secret");
     expect(launch(scope).page.result.current.tabs).toEqual([]);
   },
