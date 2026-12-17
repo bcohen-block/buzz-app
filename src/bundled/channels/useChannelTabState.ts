@@ -953,6 +953,14 @@ const named = (tab: ConversationTab, name: string): ConversationTab =>
  * it opened at the root rather than at a reply a link only placed there. */
 export const rootKnown = (tab: Extract<ConversationTab, { kind: "thread" }>) =>
   tab.rootId !== undefined || tab.messageId === rootOfTab(tab);
+/** Whether the viewer may rename `tab`: its reader has loaded the thread. A
+ * link that names only a reply opens a tab that looks rooted at that reply, so
+ * a name given before the load could go to the wrong thread, then lose to the
+ * real thread's saved name. Saved names still show before the load, and an
+ * agent names a root it read itself, so it needn't wait. */
+export const threadLoaded = (
+  tab: Extract<ConversationTab, { kind: "thread" }>,
+) => tab.rootId !== undefined;
 // Until its reader verifies the root, a tab's id holds the root it was opened
 // with, before any disambiguating suffix.
 export const rootOfTab = (tab: Extract<ConversationTab, { kind: "thread" }>) =>

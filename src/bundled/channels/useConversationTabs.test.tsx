@@ -2135,6 +2135,9 @@ it.each([
     act(() => {
       state.openThreadTab("alpha", "first", "first", undefined, "main");
       state.openThreadTab("alpha", "second", "second", undefined, "side");
+      // Only a tab whose reader loaded its thread can be renamed: a link
+      // naming only a reply opens a tab just like Second.
+      state.resolveThreadRoot("thread:alpha:first", "first");
       workspace.open({ panel, channelId: "alpha", target: "profile" }, true);
       state.setSettings({ channelId: "alpha" });
       beta.openThreadTab("beta", "other", "other");
@@ -2146,7 +2149,7 @@ it.each([
     expect(
       (await screen.findAllByRole("menuitem")).map((item) => item.textContent),
     ).toEqual(
-      kept === "First" || kept === "Second"
+      kept === "First"
         ? ["Rename tab", "Close other tabs", "Close all tabs"]
         : ["Close other tabs", "Close all tabs"],
     );
