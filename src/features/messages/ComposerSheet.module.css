@@ -182,6 +182,12 @@
   min-width: 0;
   overflow: visible;
 }
+/* A title being renamed widens to the header's controls, so a long name
+   shows while it is edited. */
+.sheet[data-contained-composer] > .content > .header .byline:has(.name input),
+.sheet[data-contained-composer] > .content > .header .name:has(input) {
+  flex: 1 1 auto;
+}
 /* The two read as one phrase, so the name's smaller text sits on the title's
    baseline, not at its middle. The name's button is taller than its text;
    it adds no height to the line, so the title stays where it is without it. */

@@ -92,7 +92,9 @@ function ThreadTitle({
   if (!rename) return <span className="block truncate">{text}</span>;
   if (editing)
     return (
-      <span ref={field} className="flex min-w-0">
+      // The field takes the title's line up to the header's controls, as a
+      // tab's takes the tab.
+      <span ref={field} className="flex min-w-0 [&>.buzz-input]:w-full">
         <RenameField
           name={text}
           label="Thread name"
