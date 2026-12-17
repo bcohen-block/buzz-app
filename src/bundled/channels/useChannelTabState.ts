@@ -724,6 +724,19 @@ function createTabStore(scope?: string) {
   const purge = scope ? viewScopePurgeToken(scope) : undefined;
   /** Names storage refused, by `<channel>:<root>`. */
   const unsaved = new Map<string, string>();
+  // A replaced session may still change its own in-memory store. It cannot
+  // write view state after replacement or a scope purge, including a leave
+  // in another window that cannot reach this window's owner map.
+  const currentScope = () =>
+    scope && visitOwners.get(scope) === owner ? scope : undefined;
+  const durableScope = () => {
+    const current = currentScope();
+    return current &&
+      purge !== undefined &&
+      viewScopePurgeToken(current) === purge
+      ? current
+      : undefined;
+  };
   let channels: Record<string, State> = Object.fromEntries(
     Object.entries(owner.channels).map(([key, visits]) => [
       key,
@@ -808,9 +821,12 @@ function createTabStore(scope?: string) {
               shows(tab) ? named(tab, name) : tab,
             ),
           }));
-      // A sheet keeps no name of its own, so one storage refused stays
-      // here for this session rather than reverting on screen.
-      if (saveThreadTabName(scope, key, name.trim())) unsaved.delete(key);
+      // A sheet keeps no name of its own, so one storage refused, or this
+      // store may no longer write, stays here for this session rather than
+      // reverting on screen.
+      const durable = durableScope();
+      if (durable && saveThreadTabName(durable, key, name.trim()))
+        unsaved.delete(key);
       else unsaved.set(key, name.trim());
       for (const listener of listeners) listener();
     },
@@ -840,22 +856,13 @@ function createTabStore(scope?: string) {
       const previous = channels[key] ?? empty;
       const changed = change(previous);
       if (changed === previous) return;
-      // A replaced session may still change its own in-memory store. It
-      // cannot write view state after replacement or a scope purge, including
-      // a leave in another window that cannot reach this window's owner map.
-      const currentScope =
-        scope && visitOwners.get(scope) === owner ? scope : undefined;
-      const durableScope =
-        currentScope &&
-        purge !== undefined &&
-        viewScopePurgeToken(currentScope) === purge
-          ? currentScope
-          : undefined;
-      const next = durableScope
-        ? withSavedNames(durableScope, previous, changed)
+      const current = currentScope();
+      const durable = durableScope();
+      const next = durable
+        ? withSavedNames(durable, previous, changed)
         : changed;
       channels = { ...channels, [key]: next };
-      if (currentScope)
+      if (current)
         owner.channels = {
           ...owner.channels,
           [key]: {
@@ -863,7 +870,7 @@ function createTabStore(scope?: string) {
             detailVisits: next.detailVisits,
           },
         };
-      if (durableScope) saveLayout(durableScope, key, previous, next);
+      if (durable) saveLayout(durable, key, previous, next);
       for (const listener of listeners) listener();
     },
   };
