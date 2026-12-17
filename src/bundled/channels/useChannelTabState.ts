@@ -314,11 +314,12 @@ const forgetVisits = (scope: string) => {
 // reopens. A tab opened from a link to a reply has only the link's hint of its
 // root, which may be another thread's, so it neither takes nor gives a name
 // until its reader finds the real one. One record per account/community keeps
-// the 256 newest names, keyed `<channel>:<root>`, "" for a cleared one, oldest
-// first. Leaving the community clears it with its other view state.
+// the 1,000 most recently named or opened names, keyed `<channel>:<root>`, ""
+// for a cleared one, oldest first, so a name in use is never the one dropped.
+// Leaving the community clears it with its other view state.
 type ThreadTab = Extract<ConversationTab, { kind: "thread" }>;
 const NAMES = "tab-names";
-const MAX_NAMES = 256;
+const MAX_NAMES = 1000;
 const nameKey = (tab: ThreadTab) => `${tab.channelId}:${rootOfTab(tab)}`;
 const savedNames = (scope: string) => {
   const names = readView<unknown>(scope, NAMES, undefined);
@@ -391,6 +392,8 @@ function withSavedNames(scope: string, previous: State, next: State): State {
     }
     const name = rootKnown(tab) ? readThreadTabName(scope, key) : undefined;
     if (!name) return tab;
+    // Opening a named thread makes its name the newest again.
+    saveThreadTabName(scope, key, name);
     restored = true;
     return { ...tab, name };
   });
@@ -612,6 +615,7 @@ function restoreLayouts(scope: string, channels: Record<string, State>) {
   const layouts = readLayouts(scope);
   if (!layouts.size) return;
   const names = savedNames(scope);
+  const opened = new Map<string, string>();
   for (const [channelId, layout] of layouts) {
     if (!hasThreads(layout)) continue;
     const key = keyOf("messages", channelId);
@@ -623,6 +627,8 @@ function restoreLayouts(scope: string, channels: Record<string, State>) {
         // A tab saved before its reader found the root holds only a link's
         // hint, which may name another thread, so it waits for its reader.
         const name = anchor ? undefined : names.get(`${target}:${root}`);
+        if (typeof name === "string" && name)
+          opened.set(`${target}:${root}`, name);
         unique.set(id, {
           id,
           kind: "thread",
@@ -645,6 +651,14 @@ function restoreLayouts(scope: string, channels: Record<string, State>) {
         : empty.selected,
       paneOpen: layout.sideOpen,
     };
+  }
+  // Restored tabs are open again, so their names become the newest.
+  if (opened.size) {
+    for (const [key, name] of opened) {
+      names.delete(key);
+      names.set(key, name);
+    }
+    writeView(scope, NAMES, Object.fromEntries([...names].slice(-MAX_NAMES)));
   }
 }
 /** Threads this change renamed, as a reader does when it verifies a tab's

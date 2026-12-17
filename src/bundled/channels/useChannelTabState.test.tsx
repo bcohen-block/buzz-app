@@ -1419,11 +1419,19 @@ test.each(["agent", "page"] as const)(
     first.rename(`thread:alpha:${one}`, "Launch plan");
     first.rename(`thread:alpha:${two}`, "Retro");
     first.page.unmount();
-    // Restoring references takes the separate names, not old reply requests.
+    const names = readView<Record<string, string>>(scope, "tab-names", {});
+    writeView(scope, "tab-names", { ...names, "alpha:later": "Later" });
+    // Restoring references takes the separate names, not old reply requests,
+    // and makes them the newest again.
     const second = launch(scope, by);
     expect(second.page.result.current.tabs).toMatchObject([
       { id: `thread:alpha:${one}`, name: "Launch plan" },
       { id: `thread:alpha:${two}`, name: "Retro" },
+    ]);
+    expect(Object.keys(readView(scope, "tab-names", {}))).toEqual([
+      "alpha:later",
+      `alpha:${one}`,
+      `alpha:${two}`,
     ]);
     expect(second.page.result.current.tabs[1]).not.toHaveProperty(
       "replyRequest",
@@ -1773,34 +1781,36 @@ test.each(["reused tab", "background merge", "restart"])(
   },
 );
 
-test("a scope keeps its 256 newest tab names", () => {
+test("a scope keeps its 1,000 most recently named or opened tab names", () => {
   const scope = crypto.randomUUID();
   writeView(
     scope,
     "tab-names",
     Object.fromEntries(
-      Array.from({ length: 256 }, (_, index) => [`alpha:old${index}`, "Old"]),
+      Array.from({ length: 1000 }, (_, index) => [`alpha:old${index}`, "Old"]),
     ),
   );
   const first = launch(scope);
+  // Opening the oldest named thread keeps its name from being dropped.
+  act(() => first.tabs.open("alpha", "old0"));
   act(() => first.tabs.open("alpha", "r1"));
   first.rename("thread:alpha:r1", "Launch plan");
   const names = Object.keys(readView(scope, "tab-names", {}));
-  expect(names).toHaveLength(256);
-  expect(names[0]).toBe("alpha:old1");
-  expect(names.at(-1)).toBe("alpha:r1");
+  expect(names).toHaveLength(1000);
+  expect(names[0]).toBe("alpha:old2");
+  expect(names.slice(-2)).toEqual(["alpha:old0", "alpha:r1"]);
   // Renaming makes a name the newest again.
   first.rename("thread:alpha:r1", "Retro");
   first.page.unmount();
   const second = launch(scope);
   act(() => {
-    second.tabs.open("alpha", "old0");
     second.tabs.open("alpha", "old1");
+    second.tabs.open("alpha", "old2");
     second.tabs.open("alpha", "r1");
   });
   expect(second.tabs.list("alpha")).toMatchObject([
-    { root: "old0", name: undefined },
-    { root: "old1", name: "Old" },
+    { root: "old1", name: undefined },
+    { root: "old2", name: "Old" },
     { root: "r1", name: "Retro" },
   ]);
 });
