@@ -14780,7 +14780,7 @@ it("finds threads by the names the viewer gave their tabs", async () => {
     viewer = keypair();
   const wire = scriptedTransport(viewer.pubkey, relay.pubkey);
   const discovery = [
-    metadata(relay, "launch", "Launch room", 1700000000),
+    metadata(relay, "launch", "Launch room", 1700000000, [["t", "stream"]]),
     roster(relay, "launch", [viewer.pubkey]),
   ];
   const owner = createRelaySession({
@@ -14817,8 +14817,8 @@ it("finds threads by the names the viewer gave their tabs", async () => {
     const threads = await screen.findByRole("group", { name: "Threads" });
     const rows = within(threads).getAllByRole("option");
     expect(rows.map((row) => row.textContent)).toEqual([
-      expect.stringMatching(/Relay upgrade.*Thread in Launch room/),
-      expect.stringMatching(/Relay notes.*Thread in Launch room/),
+      expect.stringMatching(/Relay upgrade.*#Launch room/),
+      expect.stringMatching(/Relay notes.*#Launch room/),
     ]);
     expect(
       within(threads).getByText(/You picked this before/),

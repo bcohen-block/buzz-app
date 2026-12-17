@@ -1987,14 +1987,20 @@ export function SearchResults({
     const matches = needle
       ? matchName(thread.name, needle)?.positions
       : undefined;
-    const channelName = names.get(thread.channel.id) ?? thread.channel.name;
+    // The Threads heading and icon already say it's a thread; the row names
+    // its conversation as a message hit's preview does.
     return {
       key,
       label: thread.name,
       ...(matches ? { matches } : {}),
-      detail: `Thread in ${channelName}`,
+      detail: whereOf(thread.channelId),
       icon: ThreadIcon,
       kind: "message",
+      peek: {
+        kind: "thread",
+        channelId: thread.channelId,
+        rootId: thread.rootId,
+      },
       run: choose(key, () =>
         openConversation(thread.channelId, thread.rootId, thread.rootId),
       ),
