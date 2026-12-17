@@ -125,7 +125,10 @@ const owner = createRelaySession(
             return roots.flatMap((root, index) =>
               filter.ids?.includes(root.id) || filter["#e"]?.includes(root.id)
                 ? [root, ...replies.slice(index, index + 1)]
-                : [],
+                : replies.filter(
+                    (reply, at) =>
+                      at === index && filter.ids?.includes(reply.id),
+                  ),
             );
           }),
         )
@@ -218,6 +221,7 @@ Object.assign(window, {
     tabs: channelTabs(owner.session, navigator),
     channelId: id,
     rootIds: roots.map((root) => root.id),
+    replyIds: replies.map((reply) => reply.id),
   },
 });
 function Fixture() {

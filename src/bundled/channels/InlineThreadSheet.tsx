@@ -294,12 +294,13 @@ export function InlineThreadSheet({
   revealFocus.current = revealsFocus;
   const openedBy = useRef(opening);
   openedBy.current = opening;
-  // A rename begun while the thread loads keeps the keyboard; a sheet opened
-  // without a navigation opening has no other sign the user moved on.
-  const renamed = useRef(false);
-  const renaming = useCallback(() => {
-    renamed.current = true;
-  }, []);
+  // A rename begun while the thread loads keeps the keyboard from both the
+  // reply box and the linked reply's row; a sheet opened without a navigation
+  // opening has no other sign the user moved on.
+  const [renamed, setRenamed] = useState(false);
+  const renamedRef = useRef(renamed);
+  renamedRef.current = renamed;
+  const renaming = useCallback(() => setRenamed(true), []);
   // A visit a page may claim is offered before the sheet draws: the view
   // beneath stays as it is until no page takes it, so a claimed thread opens
   // straight to its page.
@@ -368,7 +369,7 @@ export function InlineThreadSheet({
             if (
               revealFocus.current &&
               !openedBy.current?.interrupted &&
-              !renamed.current
+              !renamedRef.current
             )
               setFocusRequest(1);
           },
@@ -395,7 +396,7 @@ export function InlineThreadSheet({
                     messageId={messageId ?? rootId}
                     revealSelected={messageId !== undefined}
                     revealReply={revealReply}
-                    revealFocus={revealsFocus}
+                    revealFocus={revealsFocus && !renamed}
                     linkNavigation={linkNavigation}
                     composerOpening={composerOpening}
                     opening={opening}

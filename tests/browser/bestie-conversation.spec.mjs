@@ -395,6 +395,37 @@ test.describe("Inline", () => {
     await expect(
       surface.getByRole("textbox", { name: "Reply to thread" }),
     ).toHaveText("");
+    // Linked to a reply whose root is already read, the sheet can be renamed
+    // before the reply arrives; the reply's row doesn't take the field's focus.
+    await surface
+      .getByRole("button", { name: "Close", exact: true })
+      .first()
+      .click();
+    await expect(surface).toHaveCount(0);
+    await page.evaluate(() => window.bestieFixture.holdThreads());
+    await page.evaluate(() => {
+      const fixture = window.bestieFixture;
+      void fixture.open({
+        ...fixture.target(),
+        route: {
+          version: 1,
+          params: {
+            channelId: fixture.channelId,
+            inline: fixture.rootIds[0],
+            inlineMessage: fixture.replyIds[0],
+          },
+        },
+      });
+    });
+    await surface
+      .getByRole("heading", { name: "Launch plan", exact: true })
+      .dblclick();
+    await field.fill("Retro");
+    await page.evaluate(() => window.bestieFixture.releaseThreads());
+    await expect(page.locator("[data-message-id][tabindex='-1']")).toHaveCount(
+      1,
+    );
+    await expect(field).toBeFocused();
   });
 
   test("Bestie opens threads over its composer and expands details in place", async ({
