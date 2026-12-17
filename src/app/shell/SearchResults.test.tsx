@@ -26,7 +26,10 @@ import { BestieConversationContext } from "./bestie-context";
 import { afterEach, assert, beforeEach, expect, it, vi } from "vitest";
 import { createRelaySession } from "../../features/relay/session";
 import { personKey } from "../../features/search/people-rank";
-import type { ChannelList } from "../../features/relay/contracts";
+import type {
+  ChannelList,
+  ChannelSummary,
+} from "../../features/relay/contracts";
 import { eventDto, type RelayEvent } from "../../features/relay/events";
 import type { VerifiedProfileSink } from "../../features/relay/verified-profile";
 import { ReadError } from "../../features/relay/errors";
@@ -14797,14 +14800,31 @@ it("finds threads by the names the viewer gave their tabs", async () => {
     [`elsewhere:${"b".repeat(64)}`]: "Relay retro",
     [`launch:${other}`]: "Relay notes",
     [`launch:${root}`]: "Relay upgrade",
+    [`lobby:${"d".repeat(64)}`]: "Relay lobby",
   });
+  // An open channel read without joining is served by get() alone, never
+  // listed; its thread tabs take names too.
+  const lobby = {
+    id: "lobby",
+    name: "Lobby",
+    channelType: "stream",
+    viewerMembership: { pubkey: viewer.pubkey, joined: false },
+  } as ChannelSummary;
+  const session = {
+    ...owner.session,
+    channels: {
+      ...owner.session.channels,
+      get: (id: string) =>
+        id === "lobby" ? lobby : owner.session.channels.get?.(id),
+    },
+  };
   // The thread chosen before for this text comes first.
   recordChoice(usage, "relay", `thread:launch:${root}`);
   const open = vi.fn();
   try {
     render(
       <SearchResults
-        session={owner.session}
+        session={session}
         query="relay"
         onQueryChange={() => {}}
         input={createRef<HTMLInputElement>()}
@@ -14818,6 +14838,7 @@ it("finds threads by the names the viewer gave their tabs", async () => {
     const rows = within(threads).getAllByRole("option");
     expect(rows.map((row) => row.textContent)).toEqual([
       expect.stringMatching(/Relay upgrade.*#Launch room/),
+      expect.stringMatching(/Relay lobby.*#Lobby/),
       expect.stringMatching(/Relay notes.*#Launch room/),
     ]);
     expect(
@@ -14832,7 +14853,7 @@ it("finds threads by the names the viewer gave their tabs", async () => {
     expect(
       screen.queryByText("No matching messages in accessible conversations."),
     ).toBeNull();
-    fireEvent.click(rows[1] as HTMLElement);
+    fireEvent.click(rows[2] as HTMLElement);
     expect(open).toHaveBeenCalledWith("launch", other, other);
   } finally {
     cleanup();

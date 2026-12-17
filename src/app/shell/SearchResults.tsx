@@ -436,23 +436,22 @@ export function SearchResults({
       session.searchFrom &&
       parseAuthorKindFilter(authorPrompt[2] ?? "")
     );
+  const listable = (channel: ChannelSummary) =>
+    !channel.huddle &&
+    !channel.metadataPending &&
+    (!channel.archived ||
+      // A saved member row stays read-only until the relay confirms it.
+      // A guest's archived row stays out, as it does live.
+      ((!channel.readOnly ||
+        (channel.cached && channel.viewerRole !== "guest")) &&
+        (channel.channelType === "stream" ||
+          channel.channelType === "forum" ||
+          channel.channelType === "solo"))) &&
+    (!channel.hidden || channel.channelType === "dm") &&
+    (!scopedChannelId || channel.id === scopedChannelId);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `listable` reads only the scope.
   const channels = useMemo(
-    () =>
-      list.channels.filter(
-        (channel) =>
-          !channel.huddle &&
-          !channel.metadataPending &&
-          (!channel.archived ||
-            // A saved member row stays read-only until the relay confirms it.
-            // A guest's archived row stays out, as it does live.
-            ((!channel.readOnly ||
-              (channel.cached && channel.viewerRole !== "guest")) &&
-              (channel.channelType === "stream" ||
-                channel.channelType === "forum" ||
-                channel.channelType === "solo"))) &&
-          (!channel.hidden || channel.channelType === "dm") &&
-          (!scopedChannelId || channel.id === scopedChannelId),
-      ),
+    () => list.channels.filter(listable),
     [list.channels, scopedChannelId],
   );
   // A DM hidden from the sidebar (Close conversation, or Hide conversation) has
@@ -1586,12 +1585,16 @@ export function SearchResults({
       archiveStatus === "ready" ||
       archiveStatus === "unavailable");
   // Threads the viewer named on this device, found by those names
-  // (`savedThreadTabNames`). Only threads in a conversation search lists, so
-  // a row always opens.
+  // (`savedThreadTabNames`). Only threads in a conversation search could
+  // list, so a row always opens: a joined one, or an open channel previewed
+  // without joining, whose thread tabs take names too.
   const namedThreads =
     parsed.text && session.viewer
       ? savedThreadTabNames(session.scope).flatMap((thread) => {
-          const channel = channels.find(({ id }) => id === thread.channelId);
+          const listed =
+            channels.find(({ id }) => id === thread.channelId) ??
+            session.channels.get?.(thread.channelId);
+          const channel = listed && listable(listed) ? listed : undefined;
           return channel && rankName(thread.name) !== undefined
             ? [{ ...thread, channel }]
             : [];
