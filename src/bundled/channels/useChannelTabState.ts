@@ -314,12 +314,17 @@ const forgetVisits = (scope: string) => {
 // reopens. A tab opened from a link to a reply has only the link's hint of its
 // root, which may be another thread's, so it neither takes nor gives a name
 // until its reader finds the real one. One record per account/community keeps
-// the 1,000 most recently named or opened names, keyed `<channel>:<root>`, ""
-// for a cleared one, oldest first, so a name in use is never the one dropped.
+// the 512 most recently named or opened names, each up to 512 characters,
+// keyed `<channel>:<root>`, "" for a cleared one, oldest first, so a name in
+// use is never the one dropped.
 // Leaving the community clears it with its other view state.
 type ThreadTab = Extract<ConversationTab, { kind: "thread" }>;
 const NAMES = "tab-names";
-const MAX_NAMES = 1000;
+const MAX_NAMES = 512;
+const MAX_NAME_LENGTH = 512;
+/** A name as it is kept: trimmed, and at most 512 characters. */
+const cleanName = (name: string) =>
+  [...name.trim()].slice(0, MAX_NAME_LENGTH).join("");
 const nameKey = (tab: ThreadTab) => `${tab.channelId}:${rootOfTab(tab)}`;
 const savedNames = (scope: string) => {
   const names = readView<unknown>(scope, NAMES, undefined);
@@ -810,7 +815,7 @@ function createTabStore(scope?: string) {
     saveName(tab: ConversationTab, name: string) {
       const durable = durableScope();
       if (durable && tab.kind === "thread" && rootKnown(tab))
-        saveThreadTabName(durable, nameKey(tab), name.trim());
+        saveThreadTabName(durable, nameKey(tab), cleanName(name));
     },
     snapshot: () => channels,
     subscribe(listener: () => void) {
@@ -858,7 +863,7 @@ function storeOf(session: RelaySession) {
  * known yet keeps none. */
 const named = (tab: ConversationTab, name: string): ConversationTab =>
   tab.kind === "thread" && rootKnown(tab)
-    ? { ...tab, name: name.trim() || undefined }
+    ? { ...tab, name: cleanName(name) || undefined }
     : tab;
 /** Whether `tab` shows the thread its id names: its reader found the root, or
  * it opened at the root rather than at a reply a link only placed there. */
