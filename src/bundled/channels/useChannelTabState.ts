@@ -3,12 +3,14 @@ import { retainTabVisits } from "../../features/messages/tab-visit-lifetime";
 import { threadTabPane } from "../../features/messages/thread-preferences";
 import {
   useCallback,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
+import { useToastNotification } from "../../shared/design-system/ui/Toast";
 import type { RelaySession } from "../../features/relay/session";
 import {
   readView,
@@ -741,8 +743,6 @@ function saveLayout(scope: string, key: string, previous: State, next: State) {
 function createTabStore(scope?: string) {
   const owner = { channels: (scope && visitOwners.get(scope)?.channels) || {} };
   const purge = scope ? viewScopePurgeToken(scope) : undefined;
-  /** Names storage refused, by `<channel>:<root>`. */
-  const unsaved = new Map<string, string>();
   // A replaced session may still change its own in-memory store. It cannot
   // write view state after replacement or a scope purge, including a leave
   // in another window that cannot reach this window's owner map.
@@ -817,19 +817,20 @@ function createTabStore(scope?: string) {
     /** Names are saved only for a viewer. */
     keepsNames: scope !== undefined,
     /** The name thread `rootId` of `channelId` shows, if it has one. */
-    threadName: (channelId: string, rootId: string) => {
-      const key = `${channelId}:${rootId}`;
-      return (
-        (scope && (unsaved.get(key) ?? readThreadTabName(scope, key))) ||
-        undefined
-      );
-    },
+    threadName: (channelId: string, rootId: string) =>
+      (scope && readThreadTabName(scope, `${channelId}:${rootId}`)) ||
+      undefined,
     /** Names thread `rootId` of `channelId` where it shows: its tabs in every
      * workspace whose root is known, and later openings. A blank name
-     * restores the automatic title. */
+     * restores the automatic title. False when a viewer's name can't be
+     * saved: storage refused it, or this store may no longer write. Nothing
+     * changes then, so a name never shows that won't come back. */
     renameThread(channelId: string, rootId: string, name: string) {
-      if (!scope) return;
+      if (!scope) return true;
       const key = `${channelId}:${rootId}`;
+      const durable = durableScope();
+      if (!durable || !saveThreadTabName(durable, key, cleanName(name)))
+        return false;
       const shows = (tab: ConversationTab): tab is ThreadTab =>
         tab.kind === "thread" && nameKey(tab) === key && rootKnown(tab);
       for (const [page, state] of Object.entries(channels))
@@ -840,28 +841,29 @@ function createTabStore(scope?: string) {
               shows(tab) ? named(tab, name) : tab,
             ),
           }));
-      // A sheet keeps no name of its own, so one storage refused, or this
-      // store may no longer write, stays here for this session rather than
-      // reverting on screen.
-      const durable = durableScope();
-      const kept = cleanName(name);
-      if (durable && saveThreadTabName(durable, key, kept)) unsaved.delete(key);
-      else unsaved.set(key, kept);
       for (const listener of listeners) listener();
+      return true;
     },
+    /** Makes a named thread's name the newest again, as opening its tab
+     * does, so a thread only ever opened as a sheet keeps its name too. */
+    openedThread(channelId: string, rootId: string) {
+      const durable = durableScope();
+      const key = `${channelId}:${rootId}`;
+      const name = durable && readThreadTabName(durable, key);
+      if (durable && name) saveThreadTabName(durable, key, name);
+    },
+    /** False when the name can't be saved, leaving the tab as it was. */
     renameTab(page: string, id: string, name: string) {
       const tab = channels[page]?.tabs.find((item) => item.id === id);
-      if (tab?.kind !== "thread" || !rootKnown(tab)) return;
-      if (scope) {
-        this.renameThread(tab.channelId, rootOfTab(tab), name);
-        return;
-      }
+      if (tab?.kind !== "thread" || !rootKnown(tab)) return true;
+      if (scope) return this.renameThread(tab.channelId, rootOfTab(tab), name);
       this.update(page, (state) => ({
         ...state,
         tabs: state.tabs.map((item) =>
           item === tab ? named(tab, name) : item,
         ),
       }));
+      return true;
     },
     snapshot: () => channels,
     subscribe(listener: () => void) {
@@ -930,11 +932,18 @@ export function useThreadName(
   const name = useSyncExternalStore(store.subscribe, () =>
     rootId ? store.threadName(channelId, rootId) : undefined,
   );
+  useEffect(() => {
+    if (rootId) store.openedThread(channelId, rootId);
+  }, [store, channelId, rootId]);
+  const notify = useToastNotification();
   const rename = useCallback(
     (next: string) => {
-      if (rootId) store.renameThread(channelId, rootId, next);
+      // An unsaved name would be gone after a restart, so the sheet keeps
+      // its old one and says so.
+      if (rootId && !store.renameThread(channelId, rootId, next))
+        notify("Couldn’t save the thread name on this device.", "error");
     },
-    [store, channelId, rootId],
+    [store, channelId, rootId, notify],
   );
   return {
     name,
@@ -1082,16 +1091,18 @@ export function channelTabs(session: RelaySession, navigation?: Navigation) {
     },
     /** Names thread `rootId`'s tab; an empty name restores its automatic
      * title. A link's tab whose reader hasn't found its root yet is
-     * "loading" and takes no name. */
+     * "loading" and takes no name; one that can't be saved is "unsaved" and
+     * keeps the name it had. */
     rename(
       channelId: string,
       rootId: string,
       name: string,
-    ): "renamed" | "missing" | "loading" {
+    ): "renamed" | "missing" | "loading" | "unsaved" {
       const matches = threads(channelId).filter((item) => item.root === rootId);
       const thread = matches.find((item) => rootKnown(item.tab));
       if (!thread) return matches.length > 0 ? "loading" : "missing";
-      store.renameTab(keyOf("messages", channelId), thread.tab.id, name);
+      if (!store.renameTab(keyOf("messages", channelId), thread.tab.id, name))
+        return "unsaved";
       return "renamed";
     },
   };
@@ -1639,6 +1650,7 @@ export function useChannelTabState(
     },
     [key, snapshot],
   );
+  /** False when the name can't be saved, leaving the tab as it was. */
   const renameTab = useCallback(
     (id: string, name: string) => store.renameTab(key, id, name),
     [key, store],

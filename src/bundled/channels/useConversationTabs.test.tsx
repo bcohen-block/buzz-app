@@ -67,6 +67,11 @@ vi.mock("../../features/messages/MessageRow", async (original) => {
 vi.mock("../../features/messages/MessageComposer", () => ({
   MessageComposer: () => null,
 }));
+const notify = vi.hoisted(() => vi.fn());
+vi.mock("../../shared/design-system/ui/Toast", async (importActual) => ({
+  ...(await importActual<object>()),
+  useToastNotification: () => notify,
+}));
 
 afterEach(cleanup);
 it.each(["buzz.profiles/profile", "example.profiles/enriched"])(
@@ -307,6 +312,7 @@ it("retained offline tabs can close and open threads without activating connecte
   ];
   const session = {
     viewer: "viewer",
+    scope: crypto.randomUUID(),
     channels: {
       list: () => ({ channels }),
       window: () => ({
@@ -376,6 +382,22 @@ it("retained offline tabs can close and open threads without activating connecte
     channelTabs(session).rename("alpha", "root", "");
   });
   expect(label()).toBe("#weekly was better");
+  // A name storage refuses isn't shown, since it wouldn't come back.
+  const setItem = vi
+    .spyOn(Storage.prototype, "setItem")
+    .mockImplementation(() => {
+      throw new Error("quota");
+    });
+  act(() => {
+    const tab = item();
+    if (tab && "rename" in tab) tab.rename?.("Plan");
+  });
+  setItem.mockRestore();
+  expect(label()).toBe("#weekly was better");
+  expect(notify).toHaveBeenCalledWith(
+    "Couldn’t save the thread name on this device.",
+    "error",
+  );
   const staleOpen = h.result.current.workspace.openConversationThread;
   const staleCloseAll = h.result.current.workspace.closeAllTabs;
   h.unmount();

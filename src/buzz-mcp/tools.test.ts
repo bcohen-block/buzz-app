@@ -5565,7 +5565,9 @@ it("lists, opens and closes tabs for the working channel's threads", async () =>
     ]),
     open: vi.fn(() => true),
     close: vi.fn((): "closed" | "missing" | "shown" => "shown"),
-    rename: vi.fn((): "renamed" | "missing" | "loading" => "renamed"),
+    rename: vi.fn(
+      (): "renamed" | "missing" | "loading" | "unsaved" => "renamed",
+    ),
   };
   client.tabs = tabs;
   await expect(callTool(client, {}, "tabs", {})).rejects.toThrow(
@@ -5640,6 +5642,14 @@ it("lists, opens and closes tabs for the working channel's threads", async () =>
     }),
   ).toMatch(/loading.*(?:try again|retry)/i);
   expect(tabs.rename).toHaveBeenLastCalledWith("chan", root, "");
+  tabs.rename.mockReturnValue("unsaved");
+  await expect(
+    callTool(client, { channel: "chan" }, "tabs", {
+      action: "rename",
+      thread: root,
+      name: "Plan",
+    }),
+  ).rejects.toThrow("That name couldn't be saved on this device");
   await expect(
     callTool(client, { channel: "chan" }, "tabs", {
       action: "rename",

@@ -26,6 +26,11 @@ import {
   useThreadName,
 } from "./useChannelTabState";
 import { routedInline } from "./inline-address";
+const notify = vi.hoisted(() => vi.fn());
+vi.mock("../../shared/design-system/ui/Toast", async (importActual) => ({
+  ...(await importActual<object>()),
+  useToastNotification: () => notify,
+}));
 import type { ChannelDrawerOpening } from "./useChannelPanels";
 
 import {
@@ -1400,11 +1405,17 @@ function launch(
   const session = { ...tabSession(), scope, viewer: "viewer" } as RelaySession;
   const page = renderHook(() => module.useChannelTabState(session, "alpha"));
   const tabs = module.channelTabs(session);
-  const rename = (id: string, name: string) =>
+  /** True when the name was taken. */
+  const rename = (id: string, name: string) => {
+    let renamed = false;
     act(() => {
-      if (by === "agent") tabs.rename("alpha", id.split(":")[2] ?? "", name);
-      else page.result.current.renameTab(id, name);
+      renamed =
+        by === "agent"
+          ? tabs.rename("alpha", id.split(":")[2] ?? "", name) === "renamed"
+          : page.result.current.renameTab(id, name);
     });
+    return renamed;
+  };
   return { page, tabs, rename, session };
 }
 
@@ -1663,22 +1674,30 @@ test("restoration ignores malformed coordinates and never uses an unidentified s
 });
 
 test.each(["agent", "page"] as const)(
-  "a window predating a scoped storage purge cannot save its tabs or names again (%s)",
+  "a tab keeps its name when a new one can't be saved, and a window predating a scoped storage purge cannot save its tabs or names again (%s)",
   (by) => {
     const scope = crypto.randomUUID();
     const root = "1".repeat(64);
     const old = launch(scope, by);
     act(() => old.page.result.current.openThreadTab("alpha", root, root));
+    // A name storage refuses isn't shown, since it wouldn't come back.
+    const setItem = vi
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation(() => {
+        throw new Error("quota");
+      });
+    expect(old.rename(`thread:alpha:${root}`, "Full")).toBe(false);
+    setItem.mockRestore();
     // Another window clears the persistent scope but not this window's owner map.
     clearViewScope(scope);
     act(() => old.page.result.current.setPaneOpen(false));
-    old.rename(`thread:alpha:${root}`, "Secret");
+    expect(old.rename(`thread:alpha:${root}`, "Secret")).toBe(false);
+    expect(old.page.result.current.tabs).toMatchObject([{ name: undefined }]);
     expect(readView(scope, "tab-names", undefined)).toBeUndefined();
-    // This window still shows the name, in its sheet as in its tab.
-    expect(
-      renderHook(() => useThreadName(old.session, "alpha", root)).result.current
-        .name,
-    ).toBe("Secret");
+    // Its sheet shows no name that wasn't saved either.
+    const sheet = renderHook(() => useThreadName(old.session, "alpha", root));
+    act(() => sheet.result.current.rename?.("Secret"));
+    expect(sheet.result.current.name).toBeUndefined();
     expect(launch(scope).page.result.current.tabs).toEqual([]);
   },
 );
@@ -1877,7 +1896,7 @@ test("a bare link waits for its root, but an explicit root opens named", () => {
     name: undefined,
     rename: undefined,
   });
-  // A name storage refuses still shows for the rest of the session.
+  // A name storage refuses isn't shown, since it wouldn't come back.
   const setItem = vi
     .spyOn(Storage.prototype, "setItem")
     .mockImplementation(() => {
@@ -1885,7 +1904,11 @@ test("a bare link waits for its root, but an explicit root opens named", () => {
     });
   act(() => known.result.current.rename?.("Plan"));
   setItem.mockRestore();
-  expect(known.result.current.name).toBe("Plan");
+  expect(known.result.current.name).toBe("Launch");
+  expect(notify).toHaveBeenCalledWith(
+    "Couldn’t save the thread name on this device.",
+    "error",
+  );
 });
 
 test("a scope keeps its 512 most recently named or opened tab names", () => {
@@ -1926,6 +1949,11 @@ test("a scope keeps its 512 most recently named or opened tab names", () => {
     { root: "old2", name: "Old" },
     { root: "r1", name: "Retro" },
   ]);
+  // Opening a thread as a sheet makes its name the newest too.
+  renderHook(() => useThreadName(second.session, "alpha", "old3"));
+  expect(Object.keys(readView(scope, "tab-names", {})).at(-1)).toBe(
+    "alpha:old3",
+  );
 });
 
 test.each(["page", "agent", "others"] as const)(
