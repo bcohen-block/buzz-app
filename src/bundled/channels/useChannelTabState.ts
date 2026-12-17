@@ -719,6 +719,19 @@ function saveLayout(scope: string, key: string, previous: State, next: State) {
 function createTabStore(scope?: string) {
   const owner = { channels: (scope && visitOwners.get(scope)?.channels) || {} };
   const purge = scope ? viewScopePurgeToken(scope) : undefined;
+  // A replaced session may still change its own in-memory store. It cannot
+  // write view state after replacement or a scope purge, including a leave
+  // in another window that cannot reach this window's owner map.
+  const currentScope = () =>
+    scope && visitOwners.get(scope) === owner ? scope : undefined;
+  const durableScope = () => {
+    const current = currentScope();
+    return current &&
+      purge !== undefined &&
+      viewScopePurgeToken(current) === purge
+      ? current
+      : undefined;
+  };
   let channels: Record<string, State> = Object.fromEntries(
     Object.entries(owner.channels).map(([key, visits]) => [
       key,
@@ -781,8 +794,9 @@ function createTabStore(scope?: string) {
      * clear. A copy that never showed another copy's name changes nothing on
      * screen when cleared, so the change alone can't carry the clear. */
     saveName(tab: ConversationTab, name: string) {
-      if (scope && tab.kind === "thread" && rootKnown(tab))
-        saveThreadTabName(scope, nameKey(tab), name.trim());
+      const durable = durableScope();
+      if (durable && tab.kind === "thread" && rootKnown(tab))
+        saveThreadTabName(durable, nameKey(tab), name.trim());
     },
     snapshot: () => channels,
     subscribe(listener: () => void) {
@@ -796,22 +810,13 @@ function createTabStore(scope?: string) {
       const previous = channels[key] ?? empty;
       const changed = change(previous);
       if (changed === previous) return;
-      // A replaced session may still change its own in-memory store. It
-      // cannot write view state after replacement or a scope purge, including
-      // a leave in another window that cannot reach this window's owner map.
-      const currentScope =
-        scope && visitOwners.get(scope) === owner ? scope : undefined;
-      const durableScope =
-        currentScope &&
-        purge !== undefined &&
-        viewScopePurgeToken(currentScope) === purge
-          ? currentScope
-          : undefined;
-      const next = durableScope
-        ? withSavedNames(durableScope, previous, changed)
+      const current = currentScope();
+      const durable = durableScope();
+      const next = durable
+        ? withSavedNames(durable, previous, changed)
         : changed;
       channels = { ...channels, [key]: next };
-      if (currentScope)
+      if (current)
         owner.channels = {
           ...owner.channels,
           [key]: {
@@ -819,7 +824,7 @@ function createTabStore(scope?: string) {
             detailVisits: next.detailVisits,
           },
         };
-      if (durableScope) saveLayout(durableScope, key, previous, next);
+      if (durable) saveLayout(durable, key, previous, next);
       for (const listener of listeners) listener();
     },
   };

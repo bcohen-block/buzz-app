@@ -1652,16 +1652,21 @@ test("restoration ignores malformed coordinates and never uses an unidentified s
   ]);
 });
 
-test("a window predating a scoped storage purge cannot save its tabs again", () => {
-  const scope = crypto.randomUUID();
-  const root = "1".repeat(64);
-  const old = launch(scope);
-  act(() => old.page.result.current.openThreadTab("alpha", root, root));
-  // Another window clears the persistent scope but not this window's owner map.
-  clearViewScope(scope);
-  act(() => old.page.result.current.setPaneOpen(false));
-  expect(launch(scope).page.result.current.tabs).toEqual([]);
-});
+test.each(["agent", "page"] as const)(
+  "a window predating a scoped storage purge cannot save its tabs or names again (%s)",
+  (by) => {
+    const scope = crypto.randomUUID();
+    const root = "1".repeat(64);
+    const old = launch(scope, by);
+    act(() => old.page.result.current.openThreadTab("alpha", root, root));
+    // Another window clears the persistent scope but not this window's owner map.
+    clearViewScope(scope);
+    act(() => old.page.result.current.setPaneOpen(false));
+    old.rename(`thread:alpha:${root}`, "Secret");
+    expect(readView(scope, "tab-names", undefined)).toBeUndefined();
+    expect(launch(scope).page.result.current.tabs).toEqual([]);
+  },
+);
 
 test.each(["agent", "page"] as const)(
   "clearing a thread's name in one workspace sticks after another named it (%s)",
