@@ -446,6 +446,13 @@ function createTabStore(scope?: string) {
     /** A thread's saved name, "" once cleared, or undefined if never named. */
     savedName: (tab: ThreadTab) =>
       scope ? readThreadTabName(scope, nameKey(tab)) : undefined,
+    /** Saves a name the viewer or an agent gave a verified thread, "" for a
+     * clear. A copy that never showed another copy's name changes nothing on
+     * screen when cleared, so the change alone can't carry the clear. */
+    saveName(tab: ConversationTab, name: string) {
+      if (scope && tab.kind === "thread" && rootKnown(tab))
+        saveThreadTabName(scope, nameKey(tab), name.trim());
+    },
     snapshot: () => channels,
     subscribe(listener: () => void) {
       listeners.add(listener);
@@ -620,6 +627,7 @@ export function channelTabs(session: RelaySession, navigation?: Navigation) {
           tab === thread.tab ? named(tab, name) : tab,
         ),
       }));
+      store.saveName(thread.tab, name);
       return "renamed";
     },
   };
@@ -1011,6 +1019,8 @@ export function useChannelTabState(
           selected && (tabPane(tab) === "main" || state.paneOpen);
         // A name given to the tab, or saved for it since by another copy,
         // survives an owner never named. A link's hint has none to give.
+        // withSavedNames already drops a name from an unverified tab; this
+        // keeps a background merge from reading one in the first place.
         const saved =
           foreground || rootKnown(owner) ? store.savedName(owner) : undefined;
         const name =
@@ -1166,12 +1176,15 @@ export function useChannelTabState(
     [key, snapshot],
   );
   const renameTab = useCallback(
-    (id: string, name: string) =>
+    (id: string, name: string) => {
+      const tab = store.snapshot()[key]?.tabs.find((item) => item.id === id);
       update((s) => ({
         ...s,
-        tabs: s.tabs.map((tab) => (tab.id === id ? named(tab, name) : tab)),
-      })),
-    [update],
+        tabs: s.tabs.map((item) => (item.id === id ? named(item, name) : item)),
+      }));
+      if (tab) store.saveName(tab, name);
+    },
+    [key, store, update],
   );
   const setSidePanel = useCallback(
     (sidePanel: boolean) =>
