@@ -1888,13 +1888,13 @@ test("a bare link waits for its root, but an explicit root opens named", () => {
   expect(known.result.current.name).toBe("Plan");
 });
 
-test("a scope keeps its 1,000 most recently named or opened tab names", () => {
+test("a scope keeps its 512 most recently named or opened tab names", () => {
   const scope = crypto.randomUUID();
   writeView(
     scope,
     "tab-names",
     Object.fromEntries(
-      Array.from({ length: 1000 }, (_, index) => [`alpha:old${index}`, "Old"]),
+      Array.from({ length: 512 }, (_, index) => [`alpha:old${index}`, "Old"]),
     ),
   );
   const first = launch(scope);
@@ -1903,9 +1903,15 @@ test("a scope keeps its 1,000 most recently named or opened tab names", () => {
   act(() => first.tabs.open("alpha", "r1"));
   first.rename("thread:alpha:r1", "Launch plan");
   const names = Object.keys(readView(scope, "tab-names", {}));
-  expect(names).toHaveLength(1000);
+  expect(names).toHaveLength(512);
   expect(names[0]).toBe("alpha:old2");
   expect(names.slice(-2)).toEqual(["alpha:old0", "alpha:r1"]);
+  // A name keeps its first 512 characters.
+  first.rename("thread:alpha:r1", `  ${"x".repeat(1000)}`);
+  expect(first.tabs.list("alpha")[1]?.name).toBe("x".repeat(512));
+  expect(readView(scope, "tab-names", {})).toMatchObject({
+    "alpha:r1": "x".repeat(512),
+  });
   // Renaming makes a name the newest again.
   first.rename("thread:alpha:r1", "Retro");
   first.page.unmount();
