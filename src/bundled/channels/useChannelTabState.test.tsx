@@ -1825,13 +1825,23 @@ test("a bare link waits for its root, but an explicit root opens named", () => {
     scope: { viewer: "a".repeat(64), communityOrigin: "https://example.org" },
     channelId: "alpha",
   } as const;
+  // A sheet keeps its hint as later links open other messages in it.
   const open = (messageId: string, threadRootId?: string) => {
-    const route = routedInline(
-      { ...target, messageId, ...(threadRootId && { threadRootId }) },
-      threadRootId ?? messageId,
-    );
-    return renderHook(() =>
-      useThreadName(session, "alpha", route.inline ?? "", route.inlineMessage),
+    const route = (messageId: string, root: string) =>
+      routedInline(
+        { ...target, messageId, ...(threadRootId && { threadRootId }) },
+        root,
+      );
+    const hint = route(messageId, threadRootId ?? messageId).inline ?? "";
+    return renderHook(
+      ({ messageId }) =>
+        useThreadName(
+          session,
+          "alpha",
+          hint,
+          route(messageId, hint).inlineMessage,
+        ),
+      { initialProps: { messageId } },
     );
   };
   const known = open("root", "root");
@@ -1843,6 +1853,21 @@ test("a bare link waits for its root, but an explicit root opens named", () => {
   expect(bare.result.current.name).toBe("Retro");
   act(() => bare.result.current.rename?.("Launch"));
   expect(known.result.current.name).toBe("Launch");
+  // Another reply opened in the same sheet waits for its own root.
+  bare.rerender({ messageId: "other" });
+  expect(bare.result.current).toMatchObject({
+    name: undefined,
+    rename: undefined,
+  });
+  // A name storage refuses still shows for the rest of the session.
+  const setItem = vi
+    .spyOn(Storage.prototype, "setItem")
+    .mockImplementation(() => {
+      throw new Error("quota");
+    });
+  act(() => known.result.current.rename?.("Plan"));
+  setItem.mockRestore();
+  expect(known.result.current.name).toBe("Plan");
 });
 
 test("a scope keeps its 256 newest tab names", () => {

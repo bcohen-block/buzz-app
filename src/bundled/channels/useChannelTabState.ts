@@ -334,7 +334,8 @@ const readThreadTabName = (scope: string, key: string) => {
   const name = savedNames(scope).get(key);
   return typeof name === "string" ? name : undefined;
 };
-/** Saves a name as the newest; undefined forgets it. */
+/** Saves a name as the newest; undefined forgets it. False when storage
+ * refused the write. */
 const saveThreadTabName = (
   scope: string,
   key: string,
@@ -343,8 +344,9 @@ const saveThreadTabName = (
   const names = savedNames(scope);
   const existed = names.delete(key);
   if (name !== undefined) names.set(key, name);
-  if (existed || name !== undefined)
-    writeView(scope, NAMES, Object.fromEntries([...names].slice(-MAX_NAMES)));
+  return existed || name !== undefined
+    ? writeView(scope, NAMES, Object.fromEntries([...names].slice(-MAX_NAMES)))
+    : true;
 };
 function withSavedNames(scope: string, previous: State, next: State): State {
   if (next.tabs === previous.tabs) return next;
@@ -720,6 +722,8 @@ function saveLayout(scope: string, key: string, previous: State, next: State) {
 function createTabStore(scope?: string) {
   const owner = { channels: (scope && visitOwners.get(scope)?.channels) || {} };
   const purge = scope ? viewScopePurgeToken(scope) : undefined;
+  /** Names storage refused, by `<channel>:<root>`. */
+  const unsaved = new Map<string, string>();
   let channels: Record<string, State> = Object.fromEntries(
     Object.entries(owner.channels).map(([key, visits]) => [
       key,
@@ -781,9 +785,13 @@ function createTabStore(scope?: string) {
     /** Names are saved only for a viewer. */
     keepsNames: scope !== undefined,
     /** The name thread `rootId` of `channelId` shows, if it has one. */
-    threadName: (channelId: string, rootId: string) =>
-      (scope && readThreadTabName(scope, `${channelId}:${rootId}`)) ||
-      undefined,
+    threadName: (channelId: string, rootId: string) => {
+      const key = `${channelId}:${rootId}`;
+      return (
+        (scope && (unsaved.get(key) ?? readThreadTabName(scope, key))) ||
+        undefined
+      );
+    },
     /** Names thread `rootId` of `channelId` where it shows: its tabs in every
      * workspace whose root is known, and later openings. A blank name
      * restores the automatic title. */
@@ -800,7 +808,10 @@ function createTabStore(scope?: string) {
               shows(tab) ? named(tab, name) : tab,
             ),
           }));
-      saveThreadTabName(scope, key, name.trim());
+      // A sheet keeps no name of its own, so one storage refused stays
+      // here for this session rather than reverting on screen.
+      if (saveThreadTabName(scope, key, name.trim())) unsaved.delete(key);
+      else unsaved.set(key, name.trim());
       for (const listener of listeners) listener();
     },
     renameTab(page: string, id: string, name: string) {
@@ -878,9 +889,17 @@ export function useThreadName(
   hint: string,
   messageId?: string,
 ) {
-  const [foundRoot, found] = useState<string>();
-  // A bare link uses its message as the hint, even when it is a reply.
-  const rootId = messageId === undefined ? hint : foundRoot;
+  const [reported, report] = useState<{ at: string; root: string }>();
+  // A bare link uses its message as the hint, even when it is a reply. A
+  // root found for one message says nothing of the next one the sheet opens.
+  const at = `${channelId}:${messageId}`;
+  const rootId =
+    messageId === undefined
+      ? hint
+      : reported?.at === at
+        ? reported.root
+        : undefined;
+  const found = useCallback((root: string) => report({ at, root }), [at]);
   const store = storeOf(session);
   const name = useSyncExternalStore(store.subscribe, () =>
     rootId ? store.threadName(channelId, rootId) : undefined,
