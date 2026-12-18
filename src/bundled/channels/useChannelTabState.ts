@@ -317,13 +317,15 @@ const forgetVisits = (scope: string) => {
 // reopens. A tab opened from a link to a reply has only the link's hint of its
 // root, which may be another thread's, so it neither takes nor gives a name
 // until its reader finds the real one. One record per account/community keeps
-// the 512 most recently named or opened names, each up to 512 characters,
-// keyed `<channel>:<root>`, "" for a cleared one, oldest first, so a name in
-// use is never the one dropped.
+// the 256 most recently named or opened names, each up to 512 characters,
+// keyed `<channel>:<root>`, "" for a cleared one, oldest first. Past the cap
+// the oldest closed thread's name goes first, so an open tab keeps its name.
+// The count stays at Stable's 256: Stable trims the shared record to that on
+// every rename, so a larger one would lose names there.
 // Leaving the community clears it with its other view state.
 type ThreadTab = Extract<ConversationTab, { kind: "thread" }>;
 const NAMES = "tab-names";
-const MAX_NAMES = 512;
+const MAX_NAMES = 256;
 const MAX_NAME_LENGTH = 512;
 /** A name as it is kept: trimmed, and at most 512 characters. */
 const cleanName = (name: string) =>
@@ -342,6 +344,29 @@ const readThreadTabName = (scope: string, key: string) => {
   const name = savedNames(scope).get(key);
   return typeof name === "string" ? name : undefined;
 };
+/** Writes the names, dropping the oldest past the cap: closed threads' first,
+ * then, if every tab is open, any. False when storage refused the write. */
+const writeNames = (scope: string, names: Map<string, unknown>) => {
+  const excess = names.size - MAX_NAMES;
+  if (excess > 0) {
+    const open = new Set(
+      [...readLayouts(scope).values()].flatMap((layout) =>
+        [...layout.main, ...layout.side].map(
+          ([channelId, rootId]) => `${channelId}:${rootId}`,
+        ),
+      ),
+    );
+    for (const key of [...names.keys()]
+      .filter((key) => !open.has(key))
+      .slice(0, excess))
+      names.delete(key);
+  }
+  return writeView(
+    scope,
+    NAMES,
+    Object.fromEntries([...names].slice(-MAX_NAMES)),
+  );
+};
 /** Saves a name as the newest; undefined forgets it. False when storage
  * refused the write. */
 const saveThreadTabName = (
@@ -352,9 +377,7 @@ const saveThreadTabName = (
   const names = savedNames(scope);
   const existed = names.delete(key);
   if (name !== undefined) names.set(key, name);
-  return existed || name !== undefined
-    ? writeView(scope, NAMES, Object.fromEntries([...names].slice(-MAX_NAMES)))
-    : true;
+  return existed || name !== undefined ? writeNames(scope, names) : true;
 };
 function withSavedNames(scope: string, previous: State, next: State): State {
   if (next.tabs === previous.tabs) return next;
@@ -668,7 +691,7 @@ function restoreLayouts(scope: string, channels: Record<string, State>) {
       names.delete(key);
       names.set(key, name);
     }
-    writeView(scope, NAMES, Object.fromEntries([...names].slice(-MAX_NAMES)));
+    writeNames(scope, names);
   }
 }
 /** Threads this change renamed, as a reader does when it verifies a tab's

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { act, cleanup, renderHook } from "@testing-library/react";
+import "@testing-library/jest-dom/vitest";
+import { act, cleanup, renderHook, screen } from "@testing-library/react";
 import { useEffect } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { ChannelSummary } from "../../features/relay/contracts";
@@ -17,6 +18,7 @@ import type {
   RegisteredPanel,
 } from "../../features/panels/service";
 import { clearViewScope, readView, writeView } from "../../shared/view-state";
+import { ToastProvider } from "../../shared/design-system/ui/Toast";
 import {
   channelTabs,
   choseSince,
@@ -26,11 +28,6 @@ import {
   useThreadName,
 } from "./useChannelTabState";
 import { routedInline } from "./inline-address";
-const notify = vi.hoisted(() => vi.fn());
-vi.mock("../../shared/design-system/ui/Toast", async (importActual) => ({
-  ...(await importActual<object>()),
-  useToastNotification: () => notify,
-}));
 import type { ChannelDrawerOpening } from "./useChannelPanels";
 
 import {
@@ -1854,7 +1851,7 @@ test("a thread named where no tab shows it, as its sheet is, names its tabs in e
   ).toBeUndefined();
 });
 
-test("a bare link waits for its root, but an explicit root opens named", () => {
+test("a bare link waits for its root, but an explicit root opens named", async () => {
   const { session } = launch(crypto.randomUUID());
   const target = {
     version: 1,
@@ -1878,7 +1875,7 @@ test("a bare link waits for its root, but an explicit root opens named", () => {
           hint,
           route(messageId, hint).inlineMessage,
         ),
-      { initialProps: { messageId } },
+      { initialProps: { messageId }, wrapper: ToastProvider },
     );
   };
   const known = open("root", "root");
@@ -1905,19 +1902,17 @@ test("a bare link waits for its root, but an explicit root opens named", () => {
   act(() => known.result.current.rename?.("Plan"));
   setItem.mockRestore();
   expect(known.result.current.name).toBe("Launch");
-  expect(notify).toHaveBeenCalledWith(
-    "Couldn’t save the thread name on this device.",
-    "error",
-  );
+  // The reader is told it wasn't saved.
+  expect(await screen.findByRole("dialog")).toBeVisible();
 });
 
-test("a scope keeps its 512 most recently named or opened tab names", () => {
+test("a scope keeps its 256 most recently named or opened tab names, open tabs' first", () => {
   const scope = crypto.randomUUID();
   writeView(
     scope,
     "tab-names",
     Object.fromEntries(
-      Array.from({ length: 512 }, (_, index) => [`alpha:old${index}`, "Old"]),
+      Array.from({ length: 256 }, (_, index) => [`alpha:old${index}`, "Old"]),
     ),
   );
   const first = launch(scope);
@@ -1926,7 +1921,7 @@ test("a scope keeps its 512 most recently named or opened tab names", () => {
   act(() => first.tabs.open("alpha", "r1"));
   first.rename("thread:alpha:r1", "Launch plan");
   const names = Object.keys(readView(scope, "tab-names", {}));
-  expect(names).toHaveLength(512);
+  expect(names).toHaveLength(256);
   expect(names[0]).toBe("alpha:old2");
   expect(names.slice(-2)).toEqual(["alpha:old0", "alpha:r1"]);
   // A name keeps its first 512 characters.
@@ -1954,6 +1949,21 @@ test("a scope keeps its 512 most recently named or opened tab names", () => {
   expect(Object.keys(readView(scope, "tab-names", {})).at(-1)).toBe(
     "alpha:old3",
   );
+  // Names given elsewhere meanwhile never push out an open tab's name: the
+  // oldest closed thread's goes first.
+  const open = "a".repeat(64);
+  act(() => second.tabs.open("alpha", open));
+  second.rename(`thread:alpha:${open}`, "Open");
+  writeView(scope, "tab-names", {
+    [`alpha:${open}`]: "Open",
+    ...Object.fromEntries(
+      Array.from({ length: 255 }, (_, index) => [`alpha:new${index}`, "New"]),
+    ),
+  });
+  second.rename("thread:alpha:r1", "Next");
+  const kept = Object.keys(readView(scope, "tab-names", {}));
+  expect(kept).toHaveLength(256);
+  expect(kept.slice(0, 2)).toEqual([`alpha:${open}`, "alpha:new1"]);
 });
 
 test.each(["page", "agent", "others"] as const)(

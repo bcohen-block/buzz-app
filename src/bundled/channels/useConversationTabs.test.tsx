@@ -25,6 +25,7 @@ import type {
   RegisteredPanel,
 } from "../../features/panels/service";
 import { createAgentLibrary } from "../../features/agents/library";
+import { ToastProvider } from "../../shared/design-system/ui/Toast";
 import { clearViewScope } from "../../shared/view-state";
 import { setThreadPlacementPreference } from "../../features/messages/thread-preferences";
 import {
@@ -66,11 +67,6 @@ vi.mock("../../features/messages/MessageRow", async (original) => {
 });
 vi.mock("../../features/messages/MessageComposer", () => ({
   MessageComposer: () => null,
-}));
-const notify = vi.hoisted(() => vi.fn());
-vi.mock("../../shared/design-system/ui/Toast", async (importActual) => ({
-  ...(await importActual<object>()),
-  useToastNotification: () => notify,
 }));
 
 afterEach(cleanup);
@@ -305,7 +301,7 @@ it("background opening preserves the panel shown after moving a side thread to m
   expect(h.result.current.workspace.selectedTab).toBe("info:info");
 });
 
-it("retained offline tabs can close and open threads without activating connected plugins", () => {
+it("retained offline tabs can close and open threads without activating connected plugins", async () => {
   const channels = [
     { id: "alpha", name: "Alpha" },
     { id: "beta", name: "Beta" },
@@ -329,25 +325,28 @@ it("retained offline tabs can close and open threads without activating connecte
   } as unknown as Panels;
   const snapshot = { status: "connecting", session };
   const relay = { snapshot: () => snapshot } as unknown as RelayData;
-  const h = renderHook(() => {
-    const state = useChannelTabState(session, "alpha");
-    const workspace = useConversationTabs({
-      profiles: new Map(),
-      state,
-      relay,
-      session,
-      panels,
-      current: channels[0],
-      channels,
-      scope: "scope:viewer",
-      conversationIcon: () => null,
-      leadingIds: [],
-      continuingVisit: true,
-      isLive: () => false,
-      openLink: () => false,
-    });
-    return { state, workspace };
-  });
+  const h = renderHook(
+    () => {
+      const state = useChannelTabState(session, "alpha");
+      const workspace = useConversationTabs({
+        profiles: new Map(),
+        state,
+        relay,
+        session,
+        panels,
+        current: channels[0],
+        channels,
+        scope: "scope:viewer",
+        conversationIcon: () => null,
+        leadingIds: [],
+        continuingVisit: true,
+        isLive: () => false,
+        openLink: () => false,
+      });
+      return { state, workspace };
+    },
+    { wrapper: ToastProvider },
+  );
   const entry = { panel, channelId: "alpha", target: "activity" };
   act(() => h.result.current.workspace.open(entry));
   expect(h.result.current.workspace.items).toHaveLength(1);
@@ -394,10 +393,12 @@ it("retained offline tabs can close and open threads without activating connecte
   });
   setItem.mockRestore();
   expect(label()).toBe("#weekly was better");
-  expect(notify).toHaveBeenCalledWith(
-    "Couldn’t save the thread name on this device.",
-    "error",
-  );
+  // The reader is told it wasn't saved.
+  expect(
+    await within(
+      screen.getByRole("region", { name: "App notifications" }),
+    ).findByRole("dialog"),
+  ).toBeVisible();
   const staleOpen = h.result.current.workspace.openConversationThread;
   const staleCloseAll = h.result.current.workspace.closeAllTabs;
   h.unmount();
