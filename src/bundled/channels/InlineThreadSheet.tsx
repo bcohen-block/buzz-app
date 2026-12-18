@@ -296,11 +296,22 @@ export function InlineThreadSheet({
   openedBy.current = opening;
   // A rename begun while the thread loads keeps the keyboard from both the
   // reply box and the linked reply's row; a sheet opened without a navigation
-  // opening has no other sign the user moved on.
-  const [renamed, setRenamed] = useState(false);
+  // opening has no other sign the user moved on. It holds for that opening
+  // only: a later link into this sheet reveals and focuses as usual.
+  const [renamedIn, setRenamedIn] = useState<{
+    opening: typeof opening;
+    messageId: string | undefined;
+  }>();
+  const renamed =
+    !!renamedIn &&
+    renamedIn.opening === opening &&
+    renamedIn.messageId === messageId;
   const renamedRef = useRef(renamed);
   renamedRef.current = renamed;
-  const renaming = useCallback(() => setRenamed(true), []);
+  const renaming = useCallback(
+    () => setRenamedIn({ opening, messageId }),
+    [opening, messageId],
+  );
   // A visit a page may claim is offered before the sheet draws: the view
   // beneath stays as it is until no page takes it, so a claimed thread opens
   // straight to its page.
