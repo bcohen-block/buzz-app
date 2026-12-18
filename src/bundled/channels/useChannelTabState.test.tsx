@@ -1796,13 +1796,13 @@ test.each(["reused tab", "background merge", "restart"])(
   },
 );
 
-test("a scope keeps its 512 most recently named or opened tab names", () => {
+test("a scope keeps its 256 most recently named or opened tab names, open tabs' first", () => {
   const scope = crypto.randomUUID();
   writeView(
     scope,
     "tab-names",
     Object.fromEntries(
-      Array.from({ length: 512 }, (_, index) => [`alpha:old${index}`, "Old"]),
+      Array.from({ length: 256 }, (_, index) => [`alpha:old${index}`, "Old"]),
     ),
   );
   const first = launch(scope);
@@ -1811,7 +1811,7 @@ test("a scope keeps its 512 most recently named or opened tab names", () => {
   act(() => first.tabs.open("alpha", "r1"));
   first.rename("thread:alpha:r1", "Launch plan");
   const names = Object.keys(readView(scope, "tab-names", {}));
-  expect(names).toHaveLength(512);
+  expect(names).toHaveLength(256);
   expect(names[0]).toBe("alpha:old2");
   expect(names.slice(-2)).toEqual(["alpha:old0", "alpha:r1"]);
   // A name keeps its first 512 characters.
@@ -1834,6 +1834,21 @@ test("a scope keeps its 512 most recently named or opened tab names", () => {
     { root: "old2", name: "Old" },
     { root: "r1", name: "Retro" },
   ]);
+  // Names given elsewhere meanwhile never push out an open tab's name: the
+  // oldest closed thread's goes first.
+  const open = "a".repeat(64);
+  act(() => second.tabs.open("alpha", open));
+  second.rename(`thread:alpha:${open}`, "Open");
+  writeView(scope, "tab-names", {
+    [`alpha:${open}`]: "Open",
+    ...Object.fromEntries(
+      Array.from({ length: 255 }, (_, index) => [`alpha:new${index}`, "New"]),
+    ),
+  });
+  second.rename("thread:alpha:r1", "Next");
+  const kept = Object.keys(readView(scope, "tab-names", {}));
+  expect(kept).toHaveLength(256);
+  expect(kept.slice(0, 2)).toEqual([`alpha:${open}`, "alpha:new1"]);
 });
 
 test.each(["page", "agent", "others"] as const)(
