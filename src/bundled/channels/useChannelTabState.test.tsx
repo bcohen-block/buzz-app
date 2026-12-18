@@ -1834,21 +1834,32 @@ test("a scope keeps its 256 most recently named or opened tab names, open tabs' 
     { root: "old2", name: "Old" },
     { root: "r1", name: "Retro" },
   ]);
-  // Names given elsewhere meanwhile never push out an open tab's name: the
-  // oldest closed thread's goes first.
-  const open = "a".repeat(64);
+  // Names given elsewhere meanwhile never push out an open tab's name, in
+  // Messages or a page's workspace, which saves no layout: the oldest closed
+  // thread's goes first.
+  const [open, inbox] = ["a".repeat(64), "b".repeat(64)];
   act(() => second.tabs.open("alpha", open));
   second.rename(`thread:alpha:${open}`, "Open");
+  const page = renderHook(() =>
+    useChannelTabState(second.session, undefined, "page:inbox"),
+  );
+  act(() => page.result.current.openThreadTab("alpha", inbox, inbox));
+  act(() => page.result.current.renameTab(`thread:alpha:${inbox}`, "Inbox"));
   writeView(scope, "tab-names", {
     [`alpha:${open}`]: "Open",
+    [`alpha:${inbox}`]: "Inbox",
     ...Object.fromEntries(
-      Array.from({ length: 255 }, (_, index) => [`alpha:new${index}`, "New"]),
+      Array.from({ length: 254 }, (_, index) => [`alpha:new${index}`, "New"]),
     ),
   });
   second.rename("thread:alpha:r1", "Next");
   const kept = Object.keys(readView(scope, "tab-names", {}));
   expect(kept).toHaveLength(256);
-  expect(kept.slice(0, 2)).toEqual([`alpha:${open}`, "alpha:new1"]);
+  expect(kept.slice(0, 3)).toEqual([
+    `alpha:${open}`,
+    `alpha:${inbox}`,
+    "alpha:new1",
+  ]);
 });
 
 test.each(["page", "agent", "others"] as const)(

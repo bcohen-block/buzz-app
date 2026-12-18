@@ -341,18 +341,28 @@ const readThreadTabName = (scope: string, key: string) => {
   const name = savedNames(scope).get(key);
   return typeof name === "string" ? name : undefined;
 };
+/** Threads this window shows in a tab, in any workspace, by name key. */
+type OpenThreads = () => Iterable<string>;
+const noOpenThreads: OpenThreads = () => [];
 /** Writes the names, dropping the oldest past the cap: closed threads' first,
- * then, if every tab is open, any. False when storage refused the write. */
-const writeNames = (scope: string, names: Map<string, unknown>) => {
+ * then, if every tab is open, any. A thread is open if this window shows it
+ * in any workspace, or a saved Messages layout (every window's) holds it;
+ * page workspaces save no layout. False when storage refused the write. */
+const writeNames = (
+  scope: string,
+  names: Map<string, unknown>,
+  shown: OpenThreads = noOpenThreads,
+) => {
   const excess = names.size - MAX_NAMES;
   if (excess > 0) {
-    const open = new Set(
-      [...readLayouts(scope).values()].flatMap((layout) =>
+    const open = new Set([
+      ...shown(),
+      ...[...readLayouts(scope).values()].flatMap((layout) =>
         [...layout.main, ...layout.side].map(
           ([channelId, rootId]) => `${channelId}:${rootId}`,
         ),
       ),
-    );
+    ]);
     for (const key of [...names.keys()]
       .filter((key) => !open.has(key))
       .slice(0, excess))
@@ -370,13 +380,19 @@ const saveThreadTabName = (
   scope: string,
   key: string,
   name: string | undefined,
+  shown?: OpenThreads,
 ) => {
   const names = savedNames(scope);
   const existed = names.delete(key);
   if (name !== undefined) names.set(key, name);
-  return existed || name !== undefined ? writeNames(scope, names) : true;
+  return existed || name !== undefined ? writeNames(scope, names, shown) : true;
 };
-function withSavedNames(scope: string, previous: State, next: State): State {
+function withSavedNames(
+  scope: string,
+  previous: State,
+  next: State,
+  shown: OpenThreads,
+): State {
   if (next.tabs === previous.tabs) return next;
   let restored = false;
   const tabs = next.tabs.map((tab) => {
@@ -400,7 +416,7 @@ function withSavedNames(scope: string, previous: State, next: State): State {
       // A cleared name is kept as "" so a stale provisional name cannot
       // replace it later.
       if (prior.name !== tab.name)
-        saveThreadTabName(scope, key, tab.name ?? "");
+        saveThreadTabName(scope, key, tab.name ?? "", shown);
       return tab;
     }
     if (tab.name) {
@@ -412,7 +428,7 @@ function withSavedNames(scope: string, previous: State, next: State): State {
         const saved = readThreadTabName(scope, key);
         const name =
           saved ?? readThreadTabName(scope, nameKey(prior)) ?? tab.name;
-        if (saved === undefined) saveThreadTabName(scope, key, name);
+        if (saved === undefined) saveThreadTabName(scope, key, name, shown);
         if (name !== tab.name) {
           restored = true;
           return { ...tab, name: name || undefined };
@@ -423,7 +439,7 @@ function withSavedNames(scope: string, previous: State, next: State): State {
     const name = rootKnown(tab) ? readThreadTabName(scope, key) : undefined;
     if (!name) return tab;
     // Opening a named thread makes its name the newest again.
-    saveThreadTabName(scope, key, name);
+    saveThreadTabName(scope, key, name, shown);
     restored = true;
     return { ...tab, name };
   });
@@ -791,6 +807,12 @@ function createTabStore(scope?: string) {
   }
   const listeners = new Set<() => void>();
   const mounts = new Map<string, number>();
+  const shown: OpenThreads = () =>
+    Object.values(channels).flatMap((state) =>
+      state.tabs.flatMap((tab) =>
+        tab.kind === "thread" && rootKnown(tab) ? [nameKey(tab)] : [],
+      ),
+    );
   return {
     visible: (key: string) => mounts.has(key),
     mount(key: string) {
@@ -844,7 +866,8 @@ function createTabStore(scope?: string) {
       if (!scope || tab.kind !== "thread" || !rootKnown(tab)) return true;
       const durable = durableScope();
       return (
-        !!durable && saveThreadTabName(durable, nameKey(tab), cleanName(name))
+        !!durable &&
+        saveThreadTabName(durable, nameKey(tab), cleanName(name), shown)
       );
     },
     snapshot: () => channels,
@@ -862,7 +885,7 @@ function createTabStore(scope?: string) {
       const current = currentScope();
       const durable = durableScope();
       const next = durable
-        ? withSavedNames(durable, previous, changed)
+        ? withSavedNames(durable, previous, changed, shown)
         : changed;
       channels = { ...channels, [key]: next };
       if (current)
