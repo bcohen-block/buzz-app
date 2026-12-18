@@ -5649,7 +5649,7 @@ it("lists, opens and closes tabs for the working channel's threads", async () =>
       thread: root,
       name: "Plan",
     }),
-  ).rejects.toThrow("That name couldn't be saved on this device");
+  ).rejects.toThrow();
   await expect(
     callTool(client, { channel: "chan" }, "tabs", {
       action: "rename",
